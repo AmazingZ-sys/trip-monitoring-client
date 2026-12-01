@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>京昆票价 · 出行监控</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+    <script src="{{ url_for('static', filename='app.js') }}" defer></script>
+</head>
+<body>
+    <header class="topbar wrap">
+        <a class="brand" href="/" aria-label="京昆票价首页"><span class="brand-mark" aria-hidden="true">昆</span>京昆票价</a>
+        <span class="top-date" id="local-date">北京时间 UTC+8</span>
+        <button class="link-button" id="logout" type="button" hidden>退出登录</button>
+    </header>
+    <main class="wrap">
+        {% if login %}
+        <section class="login panel">
+            <h1>登录监控后台</h1>
+            <form id="login-form">
+                <label for="password">管理密码</label>
+                <input type="password" id="password" required autocomplete="current-password" autofocus>
+                <button class="button primary" type="submit">登录</button>
+                <p class="feedback" id="login-feedback" role="status"></p>
+            </form>
+        </section>
+        {% else %}
+        <section class="route" aria-labelledby="route-heading">
+            <div>
+                <div class="route-kicker">出行价格监控{% if demo %}<span class="demo-tag">演示数据</span>{% endif %}</div>
+                <h1 id="route-heading">昆明 <span class="route-arrow" aria-label="至">→</span> 北京</h1>
+                <p class="route-sub">含税机票总价 <span aria-hidden="true">·</span> 动车票动卧优先</p>
+            </div>
+            <div class="route-meta">
+                <div><span>每日查询</span><strong id="schedule">—</strong></div>
+                <div><span>监控日期</span><strong id="date-count">—</strong></div>
+            </div>
+        </section>
+        <div class="layout">
+            <section class="monitor">
+                <div class="section-heading">
+                    <div>
+                        <h2>出发日期</h2>
+                        <p id="check-info" role="status">正在读取监控状态…</p>
+                    </div>
+                    <div class="monitor-actions">
+                        <button class="link-button" id="open-source-settings" type="button" aria-haspopup="dialog">数据源设置</button>
+                        <button class="button primary" id="check" type="button" disabled>立即查询</button>
+                    </div>
+                </div>
+                <div id="date-list" class="date-list" aria-label="监控日期与报价"></div>
+                <p class="feedback" id="check-feedback" role="status"></p>
+            </section>
+            <aside class="sidebar">
+                <section class="panel add-panel" aria-labelledby="add-heading">
+                    <h2 id="add-heading">添加监控</h2>
+                    <form id="date-form">
+                        <label for="travel-date">出发日期</label>
+                        <input id="travel-date" type="date">
+                        <details class="bulk">
+                            <summary>批量添加</summary>
+                            <label for="bulk-dates" class="visually-hidden">多个出发日期</label>
+                            <textarea id="bulk-dates" rows="3" placeholder="YYYY-MM-DD，每行一个日期"></textarea>
+                        </details>
+                        <button type="submit" class="button outline">添加日期</button>
+                        <p class="feedback" id="date-feedback" role="status"></p>
+                    </form>
+                </section>
+                <section class="panel notice-panel" aria-labelledby="notice-heading">
+                    <div class="notice-heading">
+                        <h2 id="notice-heading">推送记录</h2>
+                        <div class="notice-actions">
+                            <button class="link-button" id="test-push" type="button">测试推送</button>
+                            <button class="link-button" id="open-notify-settings" type="button" aria-haspopup="dialog">推送设置</button>
+                        </div>
+                    </div>
+                    <p class="muted" id="channel-info"></p>
+                    <p class="feedback" id="push-feedback" role="status"></p>
+                    <div id="notice-list"></div>
+                </section>
+            </aside>
+        </div>
+        <footer class="footer">
+            <span>价格按单人单程人民币显示，以实际支付页为准。</span>
+            <div><a id="flight-link" target="_blank" rel="noopener noreferrer">携程查机票 ↗</a><a id="rail-link" target="_blank" rel="noopener noreferrer">12306 查动车 ↗</a></div>
+        </footer>
+        <dialog class="settings-dialog" id="source-dialog" aria-labelledby="source-heading">
+            <form id="source-settings-form">
+                <header class="settings-dialog-head">
+                    <h2 id="source-heading">数据源设置</h2>
+                    <button class="settings-close" id="close-source-settings" type="button" aria-label="关闭数据源设置" autofocus>×</button>
+                </header>
+                <div class="settings-scroll" id="source-settings-body" hidden>
+                    <fieldset class="source-settings-fields" id="source-settings-fields" disabled>
+                        <legend class="visually-hidden">数据源 API Key</legend>
+                        <p class="source-intro">机票任选一个来源即可。{% if demo %}当前查询使用演示数据。{% else %}保存后，下次查询使用新配置。{% endif %}</p>
+                        {% set source_groups = [
+                            ('flight', '机票', '', [
+                                ('apish', 'API.SH', 'Trip.com 含税票价', 'https://app.api.sh'),
+                                ('serpapi', 'SerpApi', 'Google Flights 多航司报价', 'https://serpapi.com/manage-api-key'),
+                                ('daoyou', '道友 API', '国航票价和税费', 'https://daoyouapi.com/doc/882'),
+                            ]),
+                            ('rail', '动车', '12306 主源无需 Key。', [
+                                ('rail_juhe', '聚合数据', '12306 查询异常时备用', 'https://www.juhe.cn/docs/api/id/817'),
+                            ]),
+                        ] %}
+                        {% for group, title, hint, sources in source_groups %}
+                        <section class="source-group" aria-labelledby="source-group-{{ group }}">
+                            <div class="source-group-head">
+                                <h3 id="source-group-{{ group }}">{{ title }}</h3>
+                                {% if hint %}<p>{{ hint }}</p>{% endif %}
+                            </div>
+                            {% for provider, name, description, url in sources %}
+                            <div class="source-row" data-source-id="{{ provider }}">
+                                <div>
+                                    <label for="source-key-{{ provider }}">{{ name }}<span class="visually-hidden"> API Key</span></label>
+                                    <p class="source-detail">{{ description }} <a href="{{ url }}" target="_blank" rel="noopener noreferrer" aria-label="获取 {{ name }} API Key（在新标签页打开）">获取密钥 ↗</a></p>
+                                </div>
+                                <div>
+                                    <div class="source-key-tools">
+                                        <span class="source-key-status" id="source-status-{{ provider }}" data-source-status></span>
+                                        <button class="link-button" type="button" data-source-clear aria-label="清除 {{ name }} API Key" hidden>清除</button>
+                                    </div>
+                                    <input type="password" id="source-key-{{ provider }}" data-source-key aria-describedby="source-status-{{ provider }}"
+                                        autocomplete="new-password" autocapitalize="off" spellcheck="false" placeholder="输入 API Key">
+                                </div>
+                            </div>
+                            {% endfor %}
+                        </section>
+                        {% endfor %}
+                    </fieldset>
+                </div>
+                <footer class="settings-dialog-footer">
+                    <div>
+                        <p class="feedback" id="source-dialog-feedback" role="status"></p>
+                        <p class="muted" id="source-unsaved" role="status" hidden>有未保存的更改</p>
+                    </div>
+                    <div class="source-dialog-actions">
+                        <button class="button outline" id="retry-source-settings" type="button" hidden>重新读取</button>
+                        <button class="button primary" id="save-source-settings" type="submit" disabled>保存设置</button>
+                    </div>
+                </footer>
+            </form>
+        </dialog>
+        <dialog class="settings-dialog" id="notify-dialog" aria-labelledby="notify-heading">
+            <form id="notify-settings-form">
+                <header class="settings-dialog-head">
+                    <h2 id="notify-heading">推送设置</h2>
+                    <button class="settings-close" id="close-notify-settings" type="button" aria-label="关闭推送设置" autofocus>×</button>
+                </header>
+                <div class="settings-scroll" id="notify-settings-body" hidden>
+                    <fieldset class="notify-settings-fields" id="notify-settings-fields" disabled>
+                        <legend class="visually-hidden">渠道设置</legend>
+                        <div class="notify-order">
+                            <h3>渠道顺序</h3>
+                            <p>按顺序尝试，送达后停止。</p>
+                            <ol id="notify-channel-list" role="list" aria-label="推送优先顺序"></ol>
+                            <div class="notify-move" aria-label="调整当前渠道顺序" role="group">
+                                <button class="button outline" id="notify-up" type="button"><span aria-hidden="true">↑ </span>上移</button>
+                                <button class="button outline" id="notify-down" type="button"><span aria-hidden="true">↓ </span>下移</button>
+                            </div>
+                        </div>
+                        <div class="notify-editor" id="notify-channel-editor"></div>
+                    </fieldset>
+                </div>
+                <footer class="settings-dialog-footer">
+                    <div>
+                        <p class="feedback" id="notify-dialog-feedback" role="status"></p>
+                        <p class="muted" id="notify-unsaved" role="status" hidden>有未保存的更改</p>
+                    </div>
+                    <button class="button primary" id="save-notify-settings" type="submit" disabled>保存设置</button>
+                </footer>
+            </form>
+        </dialog>
+        {% endif %}
+    </main>
+</body>
+</html>

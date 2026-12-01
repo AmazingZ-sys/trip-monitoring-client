@@ -1,0 +1,6 @@
+*
+!requirements.txt
+!farewatch/
+!farewatch/**
+**/__pycache__
+**/*.pyc
