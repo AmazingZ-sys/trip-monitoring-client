@@ -7,6 +7,8 @@ import type {
   NotifyChannelId,
   NotifyDraft,
   NotifySettings,
+  OtaManagerState,
+  OtaPlatformId,
   RouteResponse,
   RouteSettings,
   ScheduleSettings,
@@ -162,6 +164,59 @@ export class FarewatchClient {
     fuel_fee?: string;
   }): Promise<TicketMonitorSettings> {
     return this.request<TicketMonitorSettings>('/api/ticket-monitor/settings', 'PUT', payload);
+  }
+
+  getOtaStatus(): Promise<OtaManagerState> {
+    return this.request<OtaManagerState>('/api/ticket-monitor/ota/status');
+  }
+
+  updateOtaPlatforms(payload: {
+    enabled_platforms?: Partial<Record<OtaPlatformId, boolean>>;
+    proxy?: string;
+  }): Promise<OtaManagerState> {
+    return this.request<OtaManagerState>('/api/ticket-monitor/ota/platforms', 'PUT', payload);
+  }
+
+  startOtaLogin(slot: string): Promise<{ ok: boolean; slot?: string; error?: string; status?: OtaManagerState }> {
+    return this.request<{ ok: boolean; slot?: string; error?: string; status?: OtaManagerState }>(
+      '/api/ticket-monitor/ota/login/start',
+      'POST',
+      { slot },
+    );
+  }
+
+  finishOtaLogin(slot: string): Promise<{ ok: boolean; slot?: string; saved?: boolean; error?: string; status?: OtaManagerState }> {
+    return this.request<{ ok: boolean; slot?: string; saved?: boolean; error?: string; status?: OtaManagerState }>(
+      '/api/ticket-monitor/ota/login/finish',
+      'POST',
+      { slot },
+    );
+  }
+
+  importOtaSession(
+    slot: string,
+    raw: string,
+  ): Promise<{ ok: boolean; slot?: string; cookie_count?: number; auth_valid?: boolean; warning?: string | null; status?: OtaManagerState }> {
+    return this.request('/api/ticket-monitor/ota/session/import', 'POST', { slot, raw });
+  }
+
+  exportOtaSession(slot: string): Promise<{ ok: boolean; slot: string; state: Record<string, unknown> }> {
+    return this.request('/api/ticket-monitor/ota/session/export', 'POST', { slot });
+  }
+
+  clearOtaSession(slot: string): Promise<{ ok: boolean; slot?: string; status?: OtaManagerState }> {
+    return this.request('/api/ticket-monitor/ota/session/clear', 'POST', { slot });
+  }
+
+  testOtaScrape(payload: {
+    date: string;
+    from?: string;
+    to?: string;
+    from_airports?: string[];
+    to_airports?: string[];
+    platforms?: OtaPlatformId[];
+  }): Promise<{ ok: boolean; offers: unknown[]; error?: string; status?: OtaManagerState }> {
+    return this.request('/api/ticket-monitor/ota/test-scrape', 'POST', payload);
   }
 
   getRouteSettings(): Promise<RouteResponse> {

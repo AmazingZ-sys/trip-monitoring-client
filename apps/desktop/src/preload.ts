@@ -1,6 +1,4 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import type { OtaPlatformId } from './ota-platforms';
-import type { OtaManagerState } from './ota-scraper';
 import type { AppUpdateState, UpdatePreferences } from './update-utils';
 
 contextBridge.exposeInMainWorld('desktopBridge', {
@@ -37,32 +35,5 @@ contextBridge.exposeInMainWorld('desktopBridge', {
     const handler = () => callback();
     ipcRenderer.on('desktop:open-update-dialog', handler);
     return () => ipcRenderer.removeListener('desktop:open-update-dialog', handler);
-  },
-
-  // Built-in OTA login & scraper APIs
-  getOtaStatus: (): Promise<OtaManagerState | null> => ipcRenderer.invoke('desktop:ota-get-status'),
-  openOtaLogin: (platformId: OtaPlatformId): Promise<OtaManagerState | null> =>
-    ipcRenderer.invoke('desktop:ota-open-login', platformId),
-  logoutOtaPlatform: (platformId: OtaPlatformId): Promise<OtaManagerState | null> =>
-    ipcRenderer.invoke('desktop:ota-logout', platformId),
-  setOtaPlatformEnabled: (platformId: OtaPlatformId, enabled: boolean): Promise<OtaManagerState | null> =>
-    ipcRenderer.invoke('desktop:ota-set-enabled', platformId, enabled),
-  setOtaShowWindow: (show: boolean): Promise<OtaManagerState | null> =>
-    ipcRenderer.invoke('desktop:ota-set-show-window', show),
-  testOtaScrape: (params: {
-    from: string;
-    to: string;
-    date: string;
-    fromName?: string;
-    toName?: string;
-    fromAirports?: string[];
-    toAirports?: string[];
-    platforms?: OtaPlatformId[];
-  }): Promise<{ ok: boolean; offers: unknown[]; state: OtaManagerState | null; error?: string }> =>
-    ipcRenderer.invoke('desktop:ota-test-scrape', params),
-  onOtaStatus: (callback: (state: OtaManagerState) => void): (() => void) => {
-    const handler = (_event: Electron.IpcRendererEvent, state: OtaManagerState) => callback(state);
-    ipcRenderer.on('desktop:ota-status', handler);
-    return () => ipcRenderer.removeListener('desktop:ota-status', handler);
   },
 });

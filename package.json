@@ -1,6 +1,6 @@
 {
   "name": "trip-monitoring-client",
-  "version": "0.1.0-beta.6",
+  "version": "0.1.0-beta.7",
   "private": true,
   "description": "Cross-platform flight & rail fare monitoring monorepo (Web/Vercel, Electron Desktop, Docker Server, Mobile-ready)",
   "scripts": {
@@ -11,6 +11,7 @@
     "build:desktop": "pnpm --filter @farewatch/shared build && VITE_BASE=./ pnpm --filter @farewatch/web build && pnpm --filter @farewatch/desktop build",
     "typecheck": "pnpm --filter @farewatch/shared build && pnpm --filter @farewatch/web typecheck && pnpm --filter @farewatch/desktop typecheck",
     "version:sync": "node scripts/sync-version.mjs",
+    "sync:upstream": "node scripts/sync-upstream.mjs",
     "test:server": "PYTHONPATH=apps/server .venv/bin/python -m unittest discover -s apps/server/tests -v"
   },
   "engines": {

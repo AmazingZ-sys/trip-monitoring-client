@@ -69,7 +69,22 @@ if (!fs.existsSync(pythonExe)) {
 console.log(`Installing Python packages with ${pythonExe}...`);
 execFileSync(
   pythonExe,
-  ['-m', 'pip', 'install', '--no-cache-dir', 'Flask==3.1.3', 'waitress==3.0.2', 'httpx>=0.27,<1'],
+  [
+    '-m',
+    'pip',
+    'install',
+    '--no-cache-dir',
+    'Flask==3.1.3',
+    'waitress==3.0.2',
+    'httpx>=0.27,<1',
+    'playwright>=1.44.0',
+    'PyYAML>=6.0',
+    'Pillow>=10.0',
+    'numpy>=1.26',
+    'opencv-python-headless>=4.8',
+    'zstandard>=0.22.0',
+    'tzdata>=2024.1',
+  ],
   { stdio: 'inherit' },
 );
 console.log('Standalone Python runtime ready at:', targetDir);

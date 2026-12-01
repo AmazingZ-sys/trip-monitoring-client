@@ -1,6 +1,8 @@
 import fcntl
 import logging
 import os
+import sys
+import threading
 from datetime import time
 from pathlib import Path
 
@@ -9,6 +11,22 @@ from waitress import serve
 from .db import Database
 from .web import MAX_REQUEST_SIZE, create_app
 from .worker import Worker
+
+
+def _start_parent_stdin_watchdog() -> None:
+    if os.environ.get('WATCH_PARENT_STDIN', '').strip() != '1':
+        return
+
+    def _watch() -> None:
+        try:
+            while sys.stdin.buffer.read(1):
+                pass
+        except Exception:
+            pass
+        logging.info('父进程管道已关闭，自动退出本地后端')
+        os._exit(0)
+
+    threading.Thread(target=_watch, name='parent-stdin-watchdog', daemon=True).start()
 
 
 def _parse_port(raw: str | None) -> int:
@@ -24,6 +42,7 @@ def _parse_port(raw: str | None) -> int:
 def main():
     os.umask(0o077)
     logging.basicConfig(level=logging.INFO, format='%(asctime)s %(levelname)s %(message)s')
+    _start_parent_stdin_watchdog()
     demo = os.environ.get('DEMO_MODE', 'false').lower() in ('1', 'true')
     database = Path(os.environ.get('DATABASE_PATH', './data/farewatch.db')).resolve()
     if demo:

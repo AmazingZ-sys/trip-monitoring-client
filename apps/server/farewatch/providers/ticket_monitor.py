@@ -14,7 +14,7 @@ from ..routes import AIRPORT_NAMES, DEFAULT_ROUTE, airport_label, ctrip_search_u
 
 AIRPORTS = AIRPORT_NAMES
 DESTINATIONS = ('PEK', 'PKX')
-HTTP_TIMEOUT = 45
+HTTP_TIMEOUT = 120
 MAX_RESPONSE_BYTES = 4 * 1024 * 1024
 
 
@@ -395,3 +395,51 @@ def sync_watch_dates(dates: list[str], *, keys: dict, route: dict | None = None)
         )
     except TicketMonitorError:
         pass
+
+
+def proxy_ota_request(
+    path: str,
+    *,
+    method: str = 'GET',
+    body: dict | None = None,
+    keys: dict | None = None,
+    timeout: int = HTTP_TIMEOUT,
+) -> tuple[int, dict]:
+    """Forward an OTA management request to the ticket-scraper service."""
+    base_url = (keys or {}).get('ticket_monitor_url', '').strip()
+    if not base_url:
+        return 400, {'error': '请先配置采集服务地址'}
+    token = (keys or {}).get('ticket_monitor_token', '').strip()
+    url = f"{base_url.rstrip('/')}{path}"
+    headers = {'Accept': 'application/json', 'User-Agent': 'trip-monitoring-client/2.0'}
+    if token:
+        headers['Authorization'] = f'Bearer {token}'
+    data = None
+    if body is not None:
+        headers['Content-Type'] = 'application/json; charset=utf-8'
+        data = json.dumps(body, ensure_ascii=False).encode('utf-8')
+    req = Request(url, data=data, headers=headers, method=method)
+    try:
+        with build_opener(_NoRedirects()).open(req, timeout=timeout) as response:
+            status_code = response.status
+            raw = response.read(MAX_RESPONSE_BYTES + 1)
+    except HTTPError as exc:
+        status_code = exc.code
+        try:
+            raw = exc.read(MAX_RESPONSE_BYTES + 1)
+        except Exception:
+            raw = b''
+        finally:
+            exc.close()
+    except (URLError, OSError, HTTPException):
+        return 502, {'error': '无法连接采集服务或请求超时'}
+
+    if len(raw) > MAX_RESPONSE_BYTES:
+        return 502, {'error': '采集服务响应过大'}
+    try:
+        payload = json.loads(raw or b'{}')
+    except (ValueError, RecursionError):
+        return (status_code if status_code >= 400 else 502), {'error': f'采集服务返回无效响应 (HTTP {status_code})'}
+    if not isinstance(payload, dict):
+        return 502, {'error': '采集服务响应结构异常'}
+    return status_code, payload

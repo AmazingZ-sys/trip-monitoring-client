@@ -27,9 +27,10 @@ function findFreePort(): Promise<number> {
   });
 }
 
-async function waitForHealth(url: string, timeoutMs = 15000): Promise<boolean> {
+async function waitForHealth(url: string, timeoutMs = 15000, isAlive?: () => boolean): Promise<boolean> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
+    if (isAlive && !isAlive()) return false;
     try {
       const res = await fetch(`${url}/healthz`);
       if (res.ok) return true;
@@ -82,8 +83,83 @@ export class LocalEngineManager {
     private readonly isPackaged: boolean,
     private readonly userDataDir: string,
     private readonly repoRoot: string,
-    private readonly getOtaCallback?: () => { url: string; token: string } | null,
   ) {}
+
+  private pidFilePath(): string {
+    return path.join(this.userDataDir, 'engine-pids.json');
+  }
+
+  private savePids(): void {
+    try {
+      const payload = {
+        serverPid: this.serverProc?.pid ?? null,
+        scraperPid: this.scraperProc?.pid ?? null,
+      };
+      fs.mkdirSync(this.userDataDir, { recursive: true });
+      fs.writeFileSync(this.pidFilePath(), JSON.stringify(payload), 'utf-8');
+    } catch {
+      // ignore
+    }
+  }
+
+  private clearPids(): void {
+    try {
+      const file = this.pidFilePath();
+      if (fs.existsSync(file)) fs.unlinkSync(file);
+    } catch {
+      // ignore
+    }
+  }
+
+  private async cleanupStaleProcesses(): Promise<void> {
+    let raw = '';
+    try {
+      raw = fs.readFileSync(this.pidFilePath(), 'utf-8');
+    } catch {
+      return;
+    }
+    let pids: number[] = [];
+    try {
+      const parsed = JSON.parse(raw) as { serverPid?: unknown; scraperPid?: unknown };
+      for (const candidate of [parsed.serverPid, parsed.scraperPid]) {
+        if (typeof candidate === 'number' && Number.isInteger(candidate) && candidate > 1 && candidate !== process.pid) {
+          pids.push(candidate);
+        }
+      }
+    } catch {
+      pids = [];
+    }
+
+    await Promise.all(
+      pids.map(async (pid) => {
+        try {
+          process.kill(pid, 0);
+        } catch {
+          return;
+        }
+        try {
+          process.kill(pid, 'SIGTERM');
+        } catch {
+          return;
+        }
+        const deadline = Date.now() + 2000;
+        while (Date.now() < deadline) {
+          await new Promise((r) => setTimeout(r, 100));
+          try {
+            process.kill(pid, 0);
+          } catch {
+            return;
+          }
+        }
+        try {
+          process.kill(pid, 'SIGKILL');
+        } catch {
+          // ignore
+        }
+      }),
+    );
+    this.clearPids();
+  }
 
   getStatus(): EngineStatus {
     return { ...this.status };
@@ -94,6 +170,7 @@ export class LocalEngineManager {
       return this.getStatus();
     }
     await this.stop();
+    await this.cleanupStaleProcesses();
 
     const pythonBin = resolvePythonExecutable(this.isPackaged, this.repoRoot);
     const serverRoot = this.isPackaged
@@ -114,32 +191,33 @@ export class LocalEngineManager {
     if (fs.existsSync(bridgeScript)) {
       try {
         const scraperPort = await findFreePort();
-        const otaCallback = this.getOtaCallback?.() || null;
         this.scraperProc = spawn(pythonBin, [bridgeScript], {
           cwd: scraperRoot,
           env: {
             ...process.env,
             PYTHONUNBUFFERED: '1',
+            WATCH_PARENT_STDIN: '1',
+            TM_ALLOW_GUI: '1',
             SCRAPER_HOST: '127.0.0.1',
             SCRAPER_PORT: String(scraperPort),
             SCRAPER_DB_PATH: scraperDbPath,
             USER_DATA_DIR: scraperUserData,
             BROWSER_CHANNEL: 'auto',
-            ...(otaCallback
-              ? {
-                  ELECTRON_SCRAPER_URL: otaCallback.url,
-                  ELECTRON_SCRAPER_TOKEN: otaCallback.token,
-                  SCRAPER_CACHE_TTL: '1800',
-                }
-              : {}),
           },
-          stdio: ['ignore', 'pipe', 'pipe'],
+          stdio: ['pipe', 'pipe', 'pipe'],
         });
+        this.scraperProc.stdin?.on('error', () => {});
         this.scraperProc.on('exit', () => {
           this.scraperProc = null;
         });
         const candidateUrl = `http://127.0.0.1:${scraperPort}`;
-        if (await waitForHealth(candidateUrl, 8000)) {
+        if (
+          await waitForHealth(
+            candidateUrl,
+            8000,
+            () => Boolean(this.scraperProc && this.scraperProc.exitCode === null),
+          )
+        ) {
           scraperUrl = candidateUrl;
         }
       } catch {
@@ -157,6 +235,7 @@ export class LocalEngineManager {
         env: {
           ...process.env,
           PYTHONUNBUFFERED: '1',
+          WATCH_PARENT_STDIN: '1',
           PYTHONPATH: serverRoot,
           APP_HOST: '127.0.0.1',
           APP_PORT: String(serverPort),
@@ -164,8 +243,10 @@ export class LocalEngineManager {
           SERVE_STATIC: 'false',
           ...(scraperUrl ? { TICKET_MONITOR_URL: scraperUrl } : {}),
         },
-        stdio: ['ignore', 'pipe', 'pipe'],
+        stdio: ['pipe', 'pipe', 'pipe'],
       });
+      this.serverProc.stdin?.on('error', () => {});
+      this.savePids();
       this.serverProc.stderr?.on('data', (chunk) => {
         stderrLogs.push(String(chunk));
         if (stderrLogs.length > 20) stderrLogs.shift();
@@ -182,7 +263,11 @@ export class LocalEngineManager {
         }
       });
 
-      const ok = await waitForHealth(serverUrl, 15000);
+      const ok = await waitForHealth(
+        serverUrl,
+        15000,
+        () => Boolean(this.serverProc && this.serverProc.exitCode === null),
+      );
       if (!ok) {
         await this.stop();
         const detail = stderrLogs.join('').trim();
@@ -229,6 +314,11 @@ export class LocalEngineManager {
       procs.map(
         (proc) =>
           new Promise<void>((resolve) => {
+            try {
+              proc.stdin?.end();
+            } catch {
+              // ignore
+            }
             if (proc.killed || proc.exitCode !== null) {
               resolve();
               return;
@@ -254,5 +344,6 @@ export class LocalEngineManager {
           }),
       ),
     );
+    this.clearPids();
   }
 }

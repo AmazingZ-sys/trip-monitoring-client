@@ -1,0 +1,100 @@
+name: Sync Upstream ticket-monitoring
+
+on:
+  schedule:
+    - cron: '0 2 * * 1'
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 'Optional upstream branch, tag, or commit SHA'
+        required: false
+        type: string
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: sync-upstream
+  cancel-in-progress: false
+
+jobs:
+  sync-upstream:
+    name: Sync dengmeiluan/ticket-monitoring
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Sync vendored upstream modules
+        id: sync
+        env:
+          INPUT_REF: ${{ github.event.inputs.ref }}
+        run: |
+          if [ -n "$INPUT_REF" ]; then
+            node scripts/sync-upstream.mjs --ref "$INPUT_REF" | tee sync-output.txt
+          else
+            node scripts/sync-upstream.mjs | tee sync-output.txt
+          fi
+          SHA="$(node -e "const t = require('fs').readFileSync('sync-output.txt','utf8'); const m = t.match(/\"upstream_sha\":\\s*\"([^\"]+)\"/); console.log(m ? m[1] : 'unknown');")"
+          DATE="$(node -e "const t = require('fs').readFileSync('sync-output.txt','utf8'); const m = t.match(/\"upstream_date\":\\s*\"([^\"]+)\"/); console.log(m ? m[1] : '');")"
+          MISSING="$(node -e "const t = require('fs').readFileSync('sync-output.txt','utf8'); const m = t.match(/\"missing_dependencies\":\\s*(\\[[^\\]]*\\])/s); console.log(m ? m[1].replace(/\\s+/g,' ') : '[]');")"
+          rm -f sync-output.txt
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+          echo "date=$DATE" >> "$GITHUB_OUTPUT"
+          echo "missing=$MISSING" >> "$GITHUB_OUTPUT"
+
+      - name: Check for vendored changes
+        id: diff
+        run: |
+          if [ -n "$(git status --porcelain services/ticket-scraper/vendor services/ticket-scraper/THIRD_PARTY_NOTICES.md)" ]; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Run Python unit tests
+        if: steps.diff.outputs.changed == 'true'
+        run: |
+          python -m pip install -r apps/server/requirements.txt
+          PYTHONPATH=apps/server python -m unittest discover -s apps/server/tests -v
+          PYTHONPATH=services/ticket-scraper python -m unittest discover -s services/ticket-scraper -v
+
+      - name: Create or update Pull Request
+        if: steps.diff.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          UPSTREAM_SHA: ${{ steps.sync.outputs.sha }}
+          UPSTREAM_DATE: ${{ steps.sync.outputs.date }}
+          MISSING_DEPS: ${{ steps.sync.outputs.missing }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B chore/sync-ticket-monitoring
+          git add services/ticket-scraper/vendor services/ticket-scraper/THIRD_PARTY_NOTICES.md
+          git commit -m "chore(scraper): sync dengmeiluan/ticket-monitoring (${UPSTREAM_SHA})"
+          git push --force origin chore/sync-ticket-monitoring
+
+          PR_TITLE="chore(scraper): sync dengmeiluan/ticket-monitoring (${UPSTREAM_SHA})"
+          PR_BODY=$(cat <<EOF
+          Automated sync of vendored \`core/\`, \`crawlers/\`, and \`LICENSE\` from [dengmeiluan/ticket-monitoring](https://github.com/dengmeiluan/ticket-monitoring).
+
+          - **Upstream commit**: \`${UPSTREAM_SHA}\` (${UPSTREAM_DATE})
+          - **Missing upstream dependencies**: \`${MISSING_DEPS}\`
+          - **Verification**: Python server & ticket-scraper unit tests passed.
+          EOF
+          )
+
+          EXISTING_PR="$(gh pr list --head chore/sync-ticket-monitoring --state open --json number --jq '.[0].number // empty')"
+          if [ -n "$EXISTING_PR" ]; then
+            gh pr edit "$EXISTING_PR" --title "$PR_TITLE" --body "$PR_BODY"
+          else
+            gh pr create --base main --head chore/sync-ticket-monitoring --title "$PR_TITLE" --body "$PR_BODY"
+          fi

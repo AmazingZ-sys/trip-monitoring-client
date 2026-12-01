@@ -1,8 +1,10 @@
 # Third-Party Notices
 
-This service adapts and integrates architecture and crawler concepts from:
+This service vendors and integrates runtime modules from:
 
 - **dengmeiluan/ticket-monitoring** (<https://github.com/dengmeiluan/ticket-monitoring>)
+  - Vendored upstream commit: `90305e1`
+  - Vendored modules: `vendor/ticket_monitoring/core/`, `vendor/ticket_monitoring/crawlers/`, and `vendor/ticket_monitoring/LICENSE`
   - Copyright © dengmeiluan and contributors
   - Licensed under the **Apache License, Version 2.0**
 

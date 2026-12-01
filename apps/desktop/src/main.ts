@@ -2,8 +2,6 @@ import { app, BrowserWindow, Menu, Tray, ipcMain, nativeImage, safeStorage, shel
 import fs from 'node:fs';
 import path from 'node:path';
 import { LocalEngineManager } from './local-engine';
-import { OTA_PLATFORM_IDS, type OtaPlatformId } from './ota-platforms';
-import { OtaScraperManager } from './ota-scraper';
 import { isPrereleaseVersion, type UpdatePreferences } from './update-utils';
 import { AppUpdaterManager } from './updater';
 
@@ -12,16 +10,34 @@ interface DesktopConfig {
   remoteUrl: string;
   autoCheckUpdates: boolean;
   allowPrerelease: boolean;
-  otaEnabledPlatforms?: Partial<Record<OtaPlatformId, boolean>>;
-  otaShowScraperWindow?: boolean;
 }
 
 let mainWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let engine: LocalEngineManager | null = null;
-let otaScraper: OtaScraperManager | null = null;
 let updater: AppUpdaterManager | null = null;
 let isQuitting = false;
+let cleanupPromise: Promise<void> | null = null;
+let cleanupDone = false;
+
+function buildCleanChromeUserAgent(): string {
+  const chromeVersion = String(process.versions.chrome || '130.0.0.0').replace(/[^0-9.]/g, '') || '130.0.0.0';
+  if (process.platform === 'darwin') {
+    return `Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${chromeVersion} Safari/537.36`;
+  }
+  if (process.platform === 'win32') {
+    return `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${chromeVersion} Safari/537.36`;
+  }
+  return `Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${chromeVersion} Safari/537.36`;
+}
+
+process.on('uncaughtException', (err) => {
+  console.error('[desktop] uncaughtException:', err);
+});
+
+process.on('unhandledRejection', (reason) => {
+  console.error('[desktop] unhandledRejection:', reason);
+});
 
 function configFilePath(): string {
   return path.join(app.getPath('userData'), 'desktop-config.json');
@@ -35,15 +51,6 @@ function defaultAllowPrerelease(): boolean {
   return isPrereleaseVersion(app.getVersion());
 }
 
-function defaultOtaEnabledPlatforms(): Record<OtaPlatformId, boolean> {
-  return {
-    ctrip: true,
-    fliggy: true,
-    ly: true,
-    qunar: true,
-  };
-}
-
 function readConfig(): DesktopConfig {
   try {
     const raw = fs.readFileSync(configFilePath(), 'utf-8');
@@ -54,12 +61,6 @@ function readConfig(): DesktopConfig {
       autoCheckUpdates: typeof parsed.autoCheckUpdates === 'boolean' ? parsed.autoCheckUpdates : true,
       allowPrerelease:
         typeof parsed.allowPrerelease === 'boolean' ? parsed.allowPrerelease : defaultAllowPrerelease(),
-      otaEnabledPlatforms:
-        parsed.otaEnabledPlatforms && typeof parsed.otaEnabledPlatforms === 'object'
-          ? { ...defaultOtaEnabledPlatforms(), ...parsed.otaEnabledPlatforms }
-          : defaultOtaEnabledPlatforms(),
-      otaShowScraperWindow:
-        typeof parsed.otaShowScraperWindow === 'boolean' ? parsed.otaShowScraperWindow : false,
     };
   } catch {
     return {
@@ -67,8 +68,6 @@ function readConfig(): DesktopConfig {
       remoteUrl: '',
       autoCheckUpdates: true,
       allowPrerelease: defaultAllowPrerelease(),
-      otaEnabledPlatforms: defaultOtaEnabledPlatforms(),
-      otaShowScraperWindow: false,
     };
   }
 }
@@ -306,177 +305,105 @@ function registerIpc(): void {
     if (!updater) return null;
     return updater.setPreferences(prefs);
   });
-
-  // Built-in OTA login & scraper IPC
-  ipcMain.handle('desktop:ota-get-status', async () => {
-    if (!otaScraper) return null;
-    return otaScraper.refreshLoginStates();
-  });
-  ipcMain.handle('desktop:ota-open-login', async (_event, platformId: OtaPlatformId) => {
-    if (!otaScraper || !OTA_PLATFORM_IDS.includes(platformId)) return null;
-    return otaScraper.openLoginWindow(platformId);
-  });
-  ipcMain.handle('desktop:ota-logout', async (_event, platformId: OtaPlatformId) => {
-    if (!otaScraper || !OTA_PLATFORM_IDS.includes(platformId)) return null;
-    return otaScraper.logoutPlatform(platformId);
-  });
-  ipcMain.handle('desktop:ota-set-enabled', (_event, platformId: OtaPlatformId, enabled: boolean) => {
-    if (!otaScraper || !OTA_PLATFORM_IDS.includes(platformId)) return null;
-    return otaScraper.setPlatformEnabled(platformId, enabled);
-  });
-  ipcMain.handle('desktop:ota-set-show-window', (_event, show: boolean) => {
-    if (!otaScraper) return null;
-    return otaScraper.setShowScraperWindow(show);
-  });
-  ipcMain.handle(
-    'desktop:ota-test-scrape',
-    async (
-      _event,
-      params: {
-        from: string;
-        to: string;
-        date: string;
-        fromName?: string;
-        toName?: string;
-        fromAirports?: string[];
-        toAirports?: string[];
-        platforms?: OtaPlatformId[];
-      },
-    ) => {
-      if (!otaScraper) return { ok: false, offers: [], state: null, error: '采集器未初始化' };
-      const req = {
-        from: (params.from || 'KMG').toUpperCase(),
-        to: (params.to || 'BJS').toUpperCase(),
-        date: params.date,
-        fromName: params.fromName || params.from || '昆明',
-        toName: params.toName || params.to || '北京',
-        fromAirports: params.fromAirports,
-        toAirports: params.toAirports,
-      };
-      const result = await otaScraper.scrape(req, params.platforms);
-      const scraperUrl = engine?.getStatus().scraperUrl;
-      if (scraperUrl && result.offers.length > 0) {
-        await fetch(`${scraperUrl}/api/offers`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            from: req.from,
-            to: req.to,
-            date: req.date,
-            from_airports: req.fromAirports,
-            to_airports: req.toAirports,
-            offers: result.offers,
-          }),
-        }).catch(() => {});
-      }
-      return { ok: true, ...result };
-    },
-  );
 }
 
-app.whenReady().then(async () => {
-  const repoRoot = path.resolve(__dirname, '../../..');
-  otaScraper = new OtaScraperManager({
-    getPreferences: () => {
-      const latest = readConfig();
-      return {
-        enabledPlatforms: { ...defaultOtaEnabledPlatforms(), ...(latest.otaEnabledPlatforms || {}) },
-        showScraperWindow: Boolean(latest.otaShowScraperWindow),
-      };
-    },
-    savePreferences: (prefs) => {
-      const latest = readConfig();
-      writeConfig({
-        ...latest,
-        otaEnabledPlatforms: prefs.enabledPlatforms,
-        otaShowScraperWindow: prefs.showScraperWindow,
-      });
-    },
-    onStatusChanged: (state) => {
-      if (mainWindow && !mainWindow.isDestroyed()) {
-        mainWindow.webContents.send('desktop:ota-status', state);
-      }
-    },
-  });
-  await otaScraper.startCallbackServer();
+app.userAgentFallback = buildCleanChromeUserAgent();
 
-  engine = new LocalEngineManager(
-    app.isPackaged,
-    app.getPath('userData'),
-    repoRoot,
-    () => otaScraper?.getCallbackConfig() ?? null,
-  );
-  const cfg = readConfig();
-  if (cfg.mode === 'local') {
-    await engine.start();
-  }
-
-  updater = new AppUpdaterManager({
-    currentVersion: app.getVersion(),
-    isPackaged: app.isPackaged,
-    getPreferences: () => {
-      const latest = readConfig();
-      return {
-        autoCheckUpdates: latest.autoCheckUpdates,
-        allowPrerelease: latest.allowPrerelease,
-      };
-    },
-    savePreferences: (prefs) => {
-      const latest = readConfig();
-      writeConfig({
-        ...latest,
-        autoCheckUpdates: prefs.autoCheckUpdates,
-        allowPrerelease: prefs.allowPrerelease,
-      });
-    },
-    onStateChanged: (state) => {
-      if (mainWindow && !mainWindow.isDestroyed()) {
-        mainWindow.webContents.send('desktop:update-status', state);
-      }
-    },
-    onBeforeInstall: async () => {
-      isQuitting = true;
-      if (otaScraper) {
-        await otaScraper.stopCallbackServer();
-      }
-      if (engine) {
-        await engine.stop();
-      }
-    },
+const gotSingleInstanceLock = app.requestSingleInstanceLock();
+if (!gotSingleInstanceLock) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    showMainWindow();
   });
 
-  registerIpc();
-  createWindow();
-  setupTray();
+  app.whenReady().then(async () => {
+    const repoRoot = path.resolve(__dirname, '../../..');
+    engine = new LocalEngineManager(
+      app.isPackaged,
+      app.getPath('userData'),
+      repoRoot,
+    );
+    const cfg = readConfig();
+    if (cfg.mode === 'local') {
+      await engine.start();
+    }
 
-  if (cfg.autoCheckUpdates) {
-    setTimeout(() => {
-      updater?.checkForUpdates({ silent: true }).catch(() => {});
-    }, 5000);
-  }
+    updater = new AppUpdaterManager({
+      currentVersion: app.getVersion(),
+      isPackaged: app.isPackaged,
+      getPreferences: () => {
+        const latest = readConfig();
+        return {
+          autoCheckUpdates: latest.autoCheckUpdates,
+          allowPrerelease: latest.allowPrerelease,
+        };
+      },
+      savePreferences: (prefs) => {
+        const latest = readConfig();
+        writeConfig({
+          ...latest,
+          autoCheckUpdates: prefs.autoCheckUpdates,
+          allowPrerelease: prefs.allowPrerelease,
+        });
+      },
+      onStateChanged: (state) => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send('desktop:update-status', state);
+        }
+      },
+      onBeforeInstall: async () => {
+        isQuitting = true;
+        try {
+          if (engine) {
+            await engine.stop();
+          }
+        } finally {
+          cleanupDone = true;
+        }
+      },
+    });
 
-  app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) {
-      createWindow();
-    } else {
-      mainWindow?.show();
+    registerIpc();
+    createWindow();
+    setupTray();
+
+    if (cfg.autoCheckUpdates) {
+      setTimeout(() => {
+        updater?.checkForUpdates({ silent: true }).catch(() => {});
+      }, 5000);
+    }
+
+    app.on('activate', () => {
+      if (BrowserWindow.getAllWindows().length === 0) {
+        createWindow();
+      } else {
+        mainWindow?.show();
+      }
+    });
+  });
+
+  app.on('before-quit', (event) => {
+    isQuitting = true;
+    if (cleanupDone) return;
+    if (engine) {
+      event.preventDefault();
+      if (!cleanupPromise) {
+        cleanupPromise = (async () => {
+          try {
+            if (engine) await engine.stop();
+          } finally {
+            cleanupDone = true;
+            app.quit();
+          }
+        })();
+      }
     }
   });
-});
 
-app.on('before-quit', async (event) => {
-  if (isQuitting) return;
-  isQuitting = true;
-  if (engine || otaScraper) {
-    event.preventDefault();
-    if (otaScraper) await otaScraper.stopCallbackServer();
-    if (engine) await engine.stop();
-    app.quit();
-  }
-});
-
-app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin' && !tray) {
-    app.quit();
-  }
-});
+  app.on('window-all-closed', () => {
+    if (process.platform !== 'darwin' && !tray) {
+      app.quit();
+    }
+  });
+}

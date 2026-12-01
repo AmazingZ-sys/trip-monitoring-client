@@ -20,25 +20,48 @@ export interface Quote {
   arrival_day_offset?: number | null;
 }
 
-export type OtaPlatformId = 'ctrip' | 'fliggy' | 'ly' | 'qunar';
+export type OtaPlatformId = 'ctrip' | 'fliggy' | 'tongcheng' | 'tuniu';
 export type OtaLoginState = 'unknown' | 'not_logged_in' | 'logged_in' | 'needs_login' | 'verification_required';
+
+export interface OtaLoginSlotStatus {
+  slot: string;
+  platform: OtaPlatformId;
+  surface: 'pc' | 'h5';
+  surface_label: string;
+  name: string;
+  login_url: string;
+  saved: boolean;
+  auth_valid: boolean;
+  saved_at: number;
+  cookie_count: number;
+  active_login: boolean;
+  login_phase: string;
+  error: string | null;
+}
 
 export interface OtaPlatformStatus {
   id: OtaPlatformId;
   name: string;
   description: string;
   enabled: boolean;
-  loginState: OtaLoginState;
+  login_state: OtaLoginState;
   scraping: boolean;
-  lastScrapeAt: number | null;
-  lastOfferCount: number;
-  lastError: string | null;
+  last_scrape_at: number | null;
+  last_offer_count: number;
+  last_error: string | null;
+  slots: OtaLoginSlotStatus[];
 }
 
 export interface OtaManagerState {
+  ok: boolean;
+  configured?: boolean;
+  engine: string;
+  engine_ready: boolean;
+  engine_error: string | null;
+  gui_available: boolean;
+  browser_channel: string | null;
+  proxy: string;
   platforms: OtaPlatformStatus[];
-  showScraperWindow: boolean;
-  callbackUrl: string | null;
 }
 
 export interface CityOption {

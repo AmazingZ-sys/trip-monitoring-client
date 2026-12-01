@@ -1,8 +1,4 @@
-import {
-  safeHttpsUrl,
-  type OtaManagerState,
-  type OtaPlatformId,
-} from '@farewatch/shared';
+import { safeHttpsUrl } from '@farewatch/shared';
 
 export type ConnectionMode = 'local' | 'remote';
 
@@ -88,23 +84,6 @@ export interface DesktopBridge {
   setUpdatePreferences?(prefs: Partial<UpdatePreferences>): Promise<AppUpdateState | null>;
   onUpdateStatus?(callback: (state: AppUpdateState) => void): () => void;
   onOpenUpdateDialog?(callback: () => void): () => void;
-
-  getOtaStatus?(): Promise<OtaManagerState | null>;
-  openOtaLogin?(platformId: OtaPlatformId): Promise<OtaManagerState | null>;
-  logoutOtaPlatform?(platformId: OtaPlatformId): Promise<OtaManagerState | null>;
-  setOtaPlatformEnabled?(platformId: OtaPlatformId, enabled: boolean): Promise<OtaManagerState | null>;
-  setOtaShowWindow?(show: boolean): Promise<OtaManagerState | null>;
-  testOtaScrape?(params: {
-    from: string;
-    to: string;
-    date: string;
-    fromName?: string;
-    toName?: string;
-    fromAirports?: string[];
-    toAirports?: string[];
-    platforms?: OtaPlatformId[];
-  }): Promise<{ ok: boolean; offers: unknown[]; state: OtaManagerState | null; error?: string }>;
-  onOtaStatus?(callback: (state: OtaManagerState) => void): () => void;
 }
 
 declare global {

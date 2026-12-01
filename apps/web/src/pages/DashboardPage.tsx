@@ -86,15 +86,19 @@ export function DashboardPage({
   }, [fetchState, refreshTick]);
 
   useEffect(() => {
-    if (!isDesktopApp()) return;
-    window.desktopBridge?.getOtaStatus?.().then((res) => {
-      if (res) setOtaState(res);
-    }).catch(() => {});
-    const unsub = window.desktopBridge?.onOtaStatus?.((next) => {
-      setOtaState(next);
-    });
-    return () => unsub?.();
-  }, []);
+    let active = true;
+    client
+      .getOtaStatus()
+      .then((res) => {
+        if (active) setOtaState(res);
+      })
+      .catch(() => {
+        if (active) setOtaState(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [client, refreshTick]);
 
   async function handleAddDatesFromPicker(values: string[]): Promise<{ ok: boolean; error?: string; count?: number }> {
     try {
@@ -166,7 +170,7 @@ export function DashboardPage({
   );
   const otaAttention =
     otaState?.platforms.filter(
-      (p) => p.enabled && (p.loginState === 'needs_login' || p.loginState === 'verification_required'),
+      (p) => p.enabled && (p.login_state === 'needs_login' || p.login_state === 'verification_required'),
     ) || [];
   const route = state?.route;
   const dailyEnabled = state?.schedule_settings?.daily_enabled ?? true;

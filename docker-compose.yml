@@ -41,6 +41,10 @@ services:
       SCRAPER_PORT: 8766
       SCRAPER_DB_PATH: /data/scraper.db
       USER_DATA_DIR: /app/user_data
+      TM_ALLOW_GUI: "0"
+      BROWSER_CHANNEL: ""
+      TICKET_MONITOR_PROXY: ${TICKET_MONITOR_PROXY:-}
+    shm_size: "1gb"
     volumes:
       - scraper-data:/data
       - scraper-userdata:/app/user_data

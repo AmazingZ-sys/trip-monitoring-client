@@ -102,3 +102,40 @@ class TicketMonitorTests(TestCase):
         self.assertTrue(saved.json['token_set'])
         self.assertTrue(saved.json['estimate_tax'])
         self.assertNotIn('tm-secret-token', saved.get_data(as_text=True))
+
+    def test_ota_proxy_endpoints_and_large_session_import(self):
+        client = create_app(self.db, self.worker).test_client()
+
+        unconfigured = client.get('/api/ticket-monitor/ota/status')
+        self.assertEqual(unconfigured.status_code, 200)
+        self.assertFalse(unconfigured.json['configured'])
+
+        client.put('/api/ticket-monitor/settings', json={'url': 'http://ticket-scraper:8766'}, headers=API_HEADERS)
+
+        large_cookie_payload = 'cnUser=' + ('x' * 24000)
+        with patch('farewatch.web.proxy_ota_request', return_value=(200, {'ok': True, 'cookie_count': 1})) as proxy_mock:
+            imported = client.post(
+                '/api/ticket-monitor/ota/session/import',
+                json={'slot': 'tongcheng', 'raw': large_cookie_payload},
+                headers=API_HEADERS,
+            )
+            self.assertEqual(imported.status_code, 200)
+            self.assertEqual(proxy_mock.call_args.args[0], '/api/ota/session/import')
+
+            toggled = client.put(
+                '/api/ticket-monitor/ota/platforms',
+                json={'enabled_platforms': {'ctrip': True, 'tuniu': False}},
+                headers=API_HEADERS,
+            )
+            self.assertEqual(toggled.status_code, 200)
+            self.assertEqual(proxy_mock.call_args.kwargs['method'], 'PUT')
+
+            tested = client.post(
+                '/api/ticket-monitor/ota/test-scrape',
+                json={'date': '2027-01-18', 'platforms': ['ctrip']},
+                headers=API_HEADERS,
+            )
+            self.assertEqual(tested.status_code, 200)
+            self.assertEqual(proxy_mock.call_args.args[0], '/api/ota/test-scrape')
+            self.assertEqual(proxy_mock.call_args.kwargs['body']['from'], 'KMG')
+            self.assertEqual(proxy_mock.call_args.kwargs['body']['platforms'], ['ctrip'])

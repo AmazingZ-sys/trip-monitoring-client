@@ -19,7 +19,7 @@ from .auth import (
 )
 from .cors import apply_cors_headers, parse_cors_origins
 from .notify import CHANNEL_FIELDS, channel_ready, configured_channels, environment_settings
-from .providers.ticket_monitor import sync_watch_dates
+from .providers.ticket_monitor import proxy_ota_request, sync_watch_dates
 from .push_settings import load_settings, public_settings, validate_update
 from .routes import CITY_CATALOG, ctrip_search_url, load_route_settings, route_key, validate_route_update
 from .schedule_settings import load_schedule_settings, parse_clock, public_schedule_settings, validate_schedule_update
@@ -35,7 +35,7 @@ from .worker import shanghai_now
 
 
 MAX_DATES = 60
-MAX_REQUEST_SIZE = 16 * 1024
+MAX_REQUEST_SIZE = 512 * 1024
 PUBLIC_API_PATHS = frozenset({'/api/auth/status', '/api/auth/login', '/api/login'})
 
 
@@ -382,6 +382,100 @@ def create_app(db, worker, password='', secure_cookie=False, trusted_hosts=None,
             return jsonify(error=str(exc)), 400
         db.update_ticket_monitor_settings(changes)
         return public_ticket_monitor_settings(db)
+
+    def _ota_proxy(bridge_path: str, method: str = 'POST', body: dict | None = None):
+        keys = load_source_keys(db)
+        if not keys.get('ticket_monitor_url'):
+            return jsonify(error='请先配置采集服务地址'), 400
+        code, payload = proxy_ota_request(bridge_path, method=method, body=body, keys=keys)
+        return jsonify(payload), code
+
+    @app.get('/api/ticket-monitor/ota/status')
+    def get_ota_status():
+        keys = load_source_keys(db)
+        if not keys.get('ticket_monitor_url'):
+            return {
+                'ok': False,
+                'configured': False,
+                'engine': 'dengmeiluan/ticket-monitoring',
+                'engine_ready': False,
+                'engine_error': '未配置采集服务地址',
+                'gui_available': False,
+                'browser_channel': None,
+                'proxy': '',
+                'platforms': [],
+            }
+        code, payload = proxy_ota_request('/api/ota/status', method='GET', keys=keys)
+        if code == 200 and 'configured' not in payload:
+            payload['configured'] = True
+        return jsonify(payload), code
+
+    @app.put('/api/ticket-monitor/ota/platforms')
+    def update_ota_platforms():
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict):
+            return jsonify(error='请求体格式无效'), 400
+        return _ota_proxy('/api/ota/platforms', method='PUT', body=data)
+
+    @app.post('/api/ticket-monitor/ota/login/start')
+    def start_ota_login():
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict) or not str(data.get('slot') or '').strip():
+            return jsonify(error='请指定登录槽位'), 400
+        return _ota_proxy('/api/ota/login/start', body={'slot': str(data['slot']).strip()})
+
+    @app.post('/api/ticket-monitor/ota/login/finish')
+    def finish_ota_login():
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict) or not str(data.get('slot') or '').strip():
+            return jsonify(error='请指定登录槽位'), 400
+        return _ota_proxy('/api/ota/login/finish', body={'slot': str(data['slot']).strip()})
+
+    @app.post('/api/ticket-monitor/ota/session/import')
+    def import_ota_session():
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict) or not str(data.get('slot') or '').strip():
+            return jsonify(error='请指定登录槽位'), 400
+        return _ota_proxy(
+            '/api/ota/session/import',
+            body={
+                'slot': str(data['slot']).strip(),
+                'raw': str(data.get('raw') or data.get('cookies') or ''),
+            },
+        )
+
+    @app.post('/api/ticket-monitor/ota/session/export')
+    def export_ota_session():
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict) or not str(data.get('slot') or '').strip():
+            return jsonify(error='请指定登录槽位'), 400
+        return _ota_proxy('/api/ota/session/export', body={'slot': str(data['slot']).strip()})
+
+    @app.post('/api/ticket-monitor/ota/session/clear')
+    def clear_ota_session():
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict) or not str(data.get('slot') or '').strip():
+            return jsonify(error='请指定登录槽位'), 400
+        return _ota_proxy('/api/ota/session/clear', body={'slot': str(data['slot']).strip()})
+
+    @app.post('/api/ticket-monitor/ota/test-scrape')
+    def test_ota_scrape():
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict):
+            return jsonify(error='请求体格式无效'), 400
+        travel_date = str(data.get('date') or '').strip()[:10]
+        if not travel_date:
+            return jsonify(error='请指定测试出发日期'), 400
+        route = load_route_settings(db)
+        body = {
+            'from': str(data.get('from') or route['from_code']).upper(),
+            'to': str(data.get('to') or route['to_code']).upper(),
+            'date': travel_date,
+            'from_airports': data.get('from_airports') or route['from_airports'],
+            'to_airports': data.get('to_airports') or route['to_airports'],
+            'platforms': data.get('platforms'),
+        }
+        return _ota_proxy('/api/ota/test-scrape', body=body)
 
     return app
 
