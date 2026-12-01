@@ -18,6 +18,8 @@ extraResources:
   - from: resources/python
     to: python
 win:
+  executableName: trip-monitoring-client
+  signAndEditExecutable: false
   target:
     - target: nsis
       arch:
@@ -43,6 +45,8 @@ mac:
 linux:
   category: Utility
   executableName: trip-monitoring-client
+  maintainer: AmazingZ-sys <amazingz-sys@users.noreply.github.com>
+  vendor: AmazingZ-sys
   target:
     - target: AppImage
       arch:

@@ -44,7 +44,10 @@ if (!res.ok) {
 const buffer = Buffer.from(await res.arrayBuffer());
 fs.writeFileSync(archivePath, buffer);
 
-execFileSync('tar', ['-xzf', archivePath, '-C', path.dirname(targetDir)], { stdio: 'inherit' });
+const tarBin = process.platform === 'win32'
+  ? path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe')
+  : 'tar';
+execFileSync(tarBin, ['-xzf', archivePath, '-C', path.dirname(targetDir)], { stdio: 'inherit' });
 fs.unlinkSync(archivePath);
 
 const pythonExe = platformKey.startsWith('win32')

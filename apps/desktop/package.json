@@ -3,6 +3,11 @@
   "version": "2.0.0",
   "private": true,
   "description": "Electron desktop client with embedded Python & ticket-monitoring engine",
+  "homepage": "https://github.com/AmazingZ-sys/trip-monitoring-client",
+  "author": {
+    "name": "AmazingZ-sys",
+    "email": "amazingz-sys@users.noreply.github.com"
+  },
   "main": "dist/main.js",
   "scripts": {
     "build": "tsc -p tsconfig.json",
