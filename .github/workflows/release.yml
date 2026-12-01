@@ -191,9 +191,17 @@ jobs:
           pnpm --filter @farewatch/web build
           pnpm --filter @farewatch/desktop build
 
+      - name: Install system fpm (Linux)
+        if: startsWith(matrix.target_platform, 'linux-')
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ruby ruby-dev build-essential
+          sudo gem install --no-document fpm
+
       - name: Package Electron installers
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+          USE_SYSTEM_FPM: ${{ startsWith(matrix.target_platform, 'linux-') && 'true' || 'false' }}
         run: pnpm --filter @farewatch/desktop exec electron-builder --config electron-builder.yml ${{ matrix.arch_flag }} --publish never
 
       - name: Upload Electron release assets
