@@ -15,7 +15,7 @@ const targetDir = path.join(desktopRoot, 'resources', 'python');
 
 const RELEASE_TAG = '20241206';
 const PYTHON_VER = '3.12.8';
-const BASE_URL = `https://github.com/indygreg/python-build-standalone/releases/download/${RELEASE_TAG}`;
+const BASE_URL = `https://github.com/astral-sh/python-build-standalone/releases/download/${RELEASE_TAG}`;
 
 const ARCHIVES = {
   'win32-x64': `cpython-${PYTHON_VER}+${RELEASE_TAG}-x86_64-pc-windows-msvc-install_only_stripped.tar.gz`,
@@ -50,6 +50,10 @@ fs.unlinkSync(archivePath);
 const pythonExe = platformKey.startsWith('win32')
   ? path.join(targetDir, 'python.exe')
   : path.join(targetDir, 'bin', 'python3');
+
+if (!fs.existsSync(pythonExe)) {
+  throw new Error(`Expected standalone Python executable at ${pythonExe}`);
+}
 
 console.log(`Installing Python packages with ${pythonExe}...`);
 execFileSync(

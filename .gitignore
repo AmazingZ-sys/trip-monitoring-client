@@ -25,6 +25,7 @@ release/
 out/
 .turbo/
 .vercel/
+*.tsbuildinfo
 
 # Desktop Embedded Runtime
 apps/desktop/resources/python/

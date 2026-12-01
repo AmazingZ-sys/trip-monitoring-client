@@ -1,6 +1,8 @@
 appId: com.amazingz.tripmonitoring
 productName: 京昆票价监控
 copyright: Copyright © 2026 AmazingZ-sys & Contributors
+npmRebuild: false
+artifactName: trip-monitoring-client-${version}-${os}-${arch}.${ext}
 directories:
   output: release
 files:
@@ -23,19 +25,24 @@ win:
     - target: portable
       arch:
         - x64
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  artifactName: trip-monitoring-client-${version}-win-${arch}-setup.${ext}
+portable:
+  artifactName: trip-monitoring-client-${version}-win-${arch}-portable.${ext}
 mac:
   category: public.app-category.travel
   target:
     - target: dmg
       arch:
         - arm64
-        - x64
     - target: zip
       arch:
         - arm64
-        - x64
 linux:
   category: Utility
+  executableName: trip-monitoring-client
   target:
     - target: AppImage
       arch:
@@ -43,6 +50,5 @@ linux:
     - target: deb
       arch:
         - x64
-nsis:
-  oneClick: false
-  allowToChangeInstallationDirectory: true
+deb:
+  packageName: trip-monitoring-client

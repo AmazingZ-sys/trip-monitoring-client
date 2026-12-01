@@ -78,8 +78,13 @@ pnpm dev:web
 VITE_DEV_SERVER_URL=http://localhost:5173 pnpm --filter @farewatch/desktop dev
 ```
 
-**三平台打包发布：**
-- 推送 `v*` tag（如 `git tag v2.0.0 && git push origin v2.0.0`），`.github/workflows/release-desktop.yml` 将自动在 Windows / macOS / Linux 矩阵中准备独立 Python 运行时并产出 `.exe`（NSIS / Portable）、`.dmg` / `.zip`、`.AppImage` / `.deb`。
+**三平台打包发布与自动化 Release（Docker / Electron / Vercel）：**
+- 创建并推送 `v*` 标签（如 `git tag v0.1.0-beta.1 && git push origin v0.1.0-beta.1`）或在 GitHub 页面发布 Release 时，[.github/workflows/release.yml](.github/workflows/release.yml) 会自动并行执行：
+  1. **Docker 多架构镜像（GHCR）**：构建并推送 `linux/amd64` + `linux/arm64` 镜像至：
+     - `ghcr.io/amazingz-sys/trip-monitoring-server:<version>`
+     - `ghcr.io/amazingz-sys/trip-monitoring-scraper:<version>`
+  2. **Electron 跨平台安装包**：准备独立 Python 运行时并产出 Windows（NSIS 安装包 & Portable 便携版）、macOS（DMG & ZIP）、Linux（AppImage & DEB），自动上传至 GitHub Release；
+  3. **Vercel Web 打包与可选自动部署**：打包 `trip-monitoring-web-vercel-<version>.tar.gz` 上传至 Release；若在仓库 Secrets 中配置了 `VERCEL_TOKEN`、`VERCEL_ORG_ID`、`VERCEL_PROJECT_ID`，则同步触发 Vercel 自动部署（正式版部署 Production，测试版发布 Preview）。
 
 ### 4. 本地 Python 后端开发与测试
 

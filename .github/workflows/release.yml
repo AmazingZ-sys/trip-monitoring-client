@@ -1,0 +1,278 @@
+name: Release (Docker / Electron / Vercel)
+
+on:
+  release:
+    types: [published]
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v0.1.0-beta.1)'
+        required: false
+        type: string
+
+permissions:
+  contents: write
+  packages: write
+
+concurrency:
+  group: release-${{ github.event.release.tag_name || github.event.inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  prepare-release:
+    name: Prepare Release Metadata
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      version: ${{ steps.meta.outputs.version }}
+      is_prerelease: ${{ steps.meta.outputs.is_prerelease }}
+      owner_lower: ${{ steps.meta.outputs.owner_lower }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve release metadata
+        id: meta
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          INPUT_TAG: ${{ github.event.inputs.tag }}
+          REF_NAME: ${{ github.ref_name }}
+          REPO_OWNER: ${{ github.repository_owner }}
+        run: |
+          if [ "$EVENT_NAME" = "release" ]; then
+            TAG="$RELEASE_TAG"
+          elif [ "$EVENT_NAME" = "workflow_dispatch" ] && [ -n "$INPUT_TAG" ]; then
+            TAG="$INPUT_TAG"
+          else
+            TAG="$REF_NAME"
+          fi
+          VERSION="${TAG#v}"
+          IS_PRE="false"
+          case "$TAG" in
+            *-alpha*|*-beta*|*-rc*) IS_PRE="true" ;;
+          esac
+          OWNER_LOWER="$(printf '%s' "$REPO_OWNER" | tr '[:upper:]' '[:lower:]')"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "is_prerelease=$IS_PRE" >> "$GITHUB_OUTPUT"
+          echo "owner_lower=$OWNER_LOWER" >> "$GITHUB_OUTPUT"
+
+      - name: Ensure GitHub Release exists
+        if: github.event_name != 'release'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: ${{ steps.meta.outputs.tag }}
+          prerelease: ${{ steps.meta.outputs.is_prerelease == 'true' }}
+          generate_release_notes: true
+
+  build-docker:
+    name: Build & Push Docker (${{ matrix.component }})
+    needs: prepare-release
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - component: server
+            context: ./apps/server
+            dockerfile: ./apps/server/Dockerfile
+            image_name: trip-monitoring-server
+          - component: scraper
+            context: ./services/ticket-scraper
+            dockerfile: ./services/ticket-scraper/Dockerfile
+            image_name: trip-monitoring-scraper
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-qemu-action@v3
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Generate Docker metadata
+        id: docker_meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ needs.prepare-release.outputs.owner_lower }}/${{ matrix.image_name }}
+          tags: |
+            type=raw,value=${{ needs.prepare-release.outputs.version }}
+            type=raw,value=latest,enable=${{ needs.prepare-release.outputs.is_prerelease != 'true' }}
+            type=raw,value=beta,enable=${{ needs.prepare-release.outputs.is_prerelease == 'true' }}
+
+      - name: Build and push multi-arch image
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.dockerfile }}
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.docker_meta.outputs.tags }}
+          labels: ${{ steps.docker_meta.outputs.labels }}
+          cache-from: type=gha,scope=${{ matrix.component }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.component }}
+
+      - name: Summarize Docker image
+        run: |
+          {
+            echo "### Docker (${{ matrix.component }})"
+            echo "\`\`\`sh"
+            echo "docker pull ghcr.io/${{ needs.prepare-release.outputs.owner_lower }}/${{ matrix.image_name }}:${{ needs.prepare-release.outputs.version }}"
+            echo "\`\`\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  build-electron:
+    name: Build Electron (${{ matrix.target_platform }})
+    needs: prepare-release
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target_platform: win32-x64
+            arch_flag: --x64
+          - os: macos-latest
+            target_platform: darwin-arm64
+            arch_flag: --arm64
+          - os: ubuntu-latest
+            target_platform: linux-x64
+            arch_flag: --x64
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+
+      - name: Install workspace dependencies
+        run: pnpm install --frozen-lockfile || pnpm install
+
+      - name: Prepare standalone Python runtime
+        env:
+          TARGET_PLATFORM: ${{ matrix.target_platform }}
+        run: pnpm --filter @farewatch/desktop prepare:python
+
+      - name: Sync desktop package version
+        env:
+          RELEASE_VERSION: ${{ needs.prepare-release.outputs.version }}
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const file = "apps/desktop/package.json";
+            const pkg = JSON.parse(fs.readFileSync(file, "utf8"));
+            pkg.version = process.env.RELEASE_VERSION;
+            fs.writeFileSync(file, JSON.stringify(pkg, null, 2) + "\n");
+          '
+
+      - name: Build Electron web & main bundles
+        env:
+          VITE_BASE: ./
+        run: |
+          pnpm --filter @farewatch/shared build
+          pnpm --filter @farewatch/web build
+          pnpm --filter @farewatch/desktop build
+
+      - name: Package Electron installers
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: pnpm --filter @farewatch/desktop exec electron-builder --config electron-builder.yml ${{ matrix.arch_flag }} --publish never
+
+      - name: Upload Electron release assets
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.prepare-release.outputs.tag }}
+          files: |
+            apps/desktop/release/*.exe
+            apps/desktop/release/*.dmg
+            apps/desktop/release/*.zip
+            apps/desktop/release/*.AppImage
+            apps/desktop/release/*.deb
+            apps/desktop/release/latest*.yml
+
+  build-vercel:
+    name: Build & Deploy Vercel Web Bundle
+    needs: prepare-release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+
+      - name: Install workspace dependencies
+        run: pnpm install --frozen-lockfile || pnpm install
+
+      - name: Build shared & web bundles
+        env:
+          VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL }}
+        run: pnpm build:web
+
+      - name: Package Vercel deployment archive
+        env:
+          RELEASE_VERSION: ${{ needs.prepare-release.outputs.version }}
+        run: |
+          mkdir -p dist-release
+          tar -czf "dist-release/trip-monitoring-web-vercel-${RELEASE_VERSION}.tar.gz" \
+            -C apps/web dist vercel.json api package.json public
+
+      - name: Upload Vercel archive to Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.prepare-release.outputs.tag }}
+          files: dist-release/trip-monitoring-web-vercel-*.tar.gz
+
+      - name: Deploy to Vercel (if Secrets configured)
+        id: vercel_deploy
+        if: ${{ secrets.VERCEL_TOKEN != '' && secrets.VERCEL_ORG_ID != '' && secrets.VERCEL_PROJECT_ID != '' }}
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+          IS_PRERELEASE: ${{ needs.prepare-release.outputs.is_prerelease }}
+        run: |
+          npm install -g vercel@latest
+          ENV_FLAG="--environment=production"
+          DEPLOY_PROD="--prod"
+          if [ "$IS_PRERELEASE" = "true" ]; then
+            ENV_FLAG="--environment=preview"
+            DEPLOY_PROD=""
+          fi
+          vercel pull --yes "$ENV_FLAG" --token="$VERCEL_TOKEN"
+          vercel build $DEPLOY_PROD --token="$VERCEL_TOKEN"
+          DEPLOY_URL="$(vercel deploy --prebuilt $DEPLOY_PROD --token="$VERCEL_TOKEN")"
+          echo "url=$DEPLOY_URL" >> "$GITHUB_OUTPUT"
+          echo "### Vercel Deployment" >> "$GITHUB_STEP_SUMMARY"
+          echo "- URL: $DEPLOY_URL" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Notice when Vercel Secrets are not configured
+        if: ${{ secrets.VERCEL_TOKEN == '' || secrets.VERCEL_ORG_ID == '' || secrets.VERCEL_PROJECT_ID == '' }}
+        run: |
+          {
+            echo "### Vercel Deployment Skipped"
+            echo "已打包 \`trip-monitoring-web-vercel-${{ needs.prepare-release.outputs.version }}.tar.gz\` 并上传到 GitHub Release。"
+            echo "如需发布 Release 时自动部署到 Vercel，请在仓库 Settings -> Secrets and variables -> Actions 中配置 \`VERCEL_TOKEN\`、\`VERCEL_ORG_ID\`、\`VERCEL_PROJECT_ID\`。"
+          } >> "$GITHUB_STEP_SUMMARY"
