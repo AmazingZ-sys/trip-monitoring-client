@@ -9,7 +9,7 @@
     "build:shared": "pnpm --filter @farewatch/shared build",
     "build:web": "pnpm --filter @farewatch/shared build && pnpm --filter @farewatch/web build",
     "build:desktop": "pnpm --filter @farewatch/shared build && VITE_BASE=./ pnpm --filter @farewatch/web build && pnpm --filter @farewatch/desktop build",
-    "typecheck": "pnpm --filter @farewatch/shared typecheck && pnpm --filter @farewatch/web typecheck && pnpm --filter @farewatch/desktop typecheck",
+    "typecheck": "pnpm --filter @farewatch/shared build && pnpm --filter @farewatch/web typecheck && pnpm --filter @farewatch/desktop typecheck",
     "test:server": "PYTHONPATH=apps/server .venv/bin/python -m unittest discover -s apps/server/tests -v"
   },
   "engines": {
