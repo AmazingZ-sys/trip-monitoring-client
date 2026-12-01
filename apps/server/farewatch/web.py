@@ -21,6 +21,8 @@ from .cors import apply_cors_headers, parse_cors_origins
 from .notify import CHANNEL_FIELDS, channel_ready, configured_channels, environment_settings
 from .providers.ticket_monitor import sync_watch_dates
 from .push_settings import load_settings, public_settings, validate_update
+from .routes import CITY_CATALOG, ctrip_search_url, load_route_settings, route_key, validate_route_update
+from .schedule_settings import load_schedule_settings, parse_clock, public_schedule_settings, validate_schedule_update
 from .source_settings import (
     load_source_keys,
     public_source_settings,
@@ -29,7 +31,7 @@ from .source_settings import (
     validate_ticket_monitor_update,
 )
 from .version import APP_VERSION
-from .worker import LINKS, shanghai_now
+from .worker import shanghai_now
 
 
 MAX_DATES = 60
@@ -219,16 +221,68 @@ def create_app(db, worker, password='', secure_cookie=False, trusted_hosts=None,
     @app.get('/api/state')
     def state():
         cfg = load_effective_auth(db, password)
+        route = load_route_settings(db)
+        sched = load_schedule_settings(db, getattr(worker, 'default_schedule', worker.schedule))
         return {
             **db.state(shanghai_now().date().isoformat()),
-            'schedule': worker.schedule.strftime('%H:%M'),
+            'schedule': sched['check_at'],
+            'schedule_settings': sched,
+            'route': route,
             'channels': configured_channels(load_settings(db)),
-            'links': LINKS,
+            'links': {
+                'flight': ctrip_search_url(route),
+                'rail': 'https://www.12306.cn/',
+            },
             'can_logout': cfg['enabled'],
             'auth_enabled': cfg['enabled'],
             'username': cfg['username'] if cfg['enabled'] else None,
             'demo': worker.demo,
         }
+
+    @app.get('/api/route')
+    def get_route_settings():
+        return {'route': load_route_settings(db), 'cities': CITY_CATALOG}
+
+    @app.put('/api/route')
+    def set_route_settings():
+        previous = load_route_settings(db)
+        try:
+            next_route = validate_route_update(request.get_json(silent=True))
+        except ValueError as exc:
+            return jsonify(error=str(exc)), 400
+        changed = route_key(previous) != route_key(next_route)
+        saved = db.update_route_settings(next_route)
+        if changed:
+            db.clear_observations_for_route_change(int(time()))
+            today = shanghai_now().date().isoformat()
+            active_days = [row['date'] for row in db.state(today)['dates'] if row['date'] >= today]
+            if active_days:
+                keys = load_source_keys(db)
+                if keys.get('ticket_monitor_url'):
+                    Thread(
+                        target=sync_watch_dates,
+                        args=(active_days,),
+                        kwargs={'keys': keys, 'route': saved},
+                        daemon=True,
+                    ).start()
+            worker.check_wake.set()
+        return {'route': saved, 'cleared_cache': changed}
+
+    @app.get('/api/schedule')
+    def get_schedule_settings():
+        return public_schedule_settings(db, getattr(worker, 'default_schedule', worker.schedule))
+
+    @app.put('/api/schedule')
+    def set_schedule_settings():
+        try:
+            changes = validate_schedule_update(request.get_json(silent=True))
+        except ValueError as exc:
+            return jsonify(error=str(exc)), 400
+        db.update_schedule_settings(changes)
+        updated = public_schedule_settings(db, getattr(worker, 'default_schedule', worker.schedule))
+        worker.schedule = parse_clock(updated['check_at'])
+        worker.check_wake.set()
+        return updated
 
     @app.post('/api/dates')
     def add_dates():
@@ -247,7 +301,8 @@ def create_app(db, worker, password='', secure_cookie=False, trusted_hosts=None,
         worker.check_wake.set()
         keys = load_source_keys(db)
         if keys.get('ticket_monitor_url'):
-            Thread(target=sync_watch_dates, args=(days,), kwargs={'keys': keys}, daemon=True).start()
+            route = load_route_settings(db)
+            Thread(target=sync_watch_dates, args=(days,), kwargs={'keys': keys, 'route': route}, daemon=True).start()
         return {'dates': days}, 201
 
     @app.delete('/api/dates/<day>')
@@ -282,7 +337,9 @@ def create_app(db, worker, password='', secure_cookie=False, trusted_hosts=None,
             settings = load_settings(db)
             if not channel_ready(channel, settings['channels'].get(channel, {})):
                 return jsonify(error='请先保存该渠道所需的配置'), 400
-        if not db.enqueue_test(int(time()), target_channel=channel):
+        route = load_route_settings(db)
+        test_title = f"{route['from_name']} → {route['to_name']} · 测试推送"
+        if not db.enqueue_test(int(time()), target_channel=channel, title=test_title):
             return jsonify(error='请间隔 30 秒再发送测试推送'), 429
         worker.push_wake.set()
         return {'ok': True}, 202

@@ -1,6 +1,6 @@
 {
   "name": "@farewatch/desktop",
-  "version": "0.1.0-beta.5",
+  "version": "0.1.0-beta.6",
   "private": true,
   "description": "Electron desktop client with embedded Python & ticket-monitoring engine",
   "homepage": "https://github.com/AmazingZ-sys/trip-monitoring-client",
@@ -18,7 +18,7 @@
     "dist": "electron-builder --config electron-builder.yml",
     "dist:mac:x64": "TARGET_PLATFORM=darwin-x64 node scripts/prepare-python-runtime.mjs && CSC_IDENTITY_AUTO_DISCOVERY=false electron-builder --config electron-builder.yml --mac --x64 --publish never",
     "dist:mac:arm64": "TARGET_PLATFORM=darwin-arm64 node scripts/prepare-python-runtime.mjs && CSC_IDENTITY_AUTO_DISCOVERY=false electron-builder --config electron-builder.yml --mac --arm64 --publish never",
-    "test": "tsc -p tsconfig.json && node --test scripts/test-updater-utils.mjs"
+    "test": "tsc -p tsconfig.json && node --test scripts/test-updater-utils.mjs scripts/test-ota-platforms.mjs"
   },
   "dependencies": {
     "@farewatch/shared": "workspace:*",

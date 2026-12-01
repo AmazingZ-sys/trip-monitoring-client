@@ -2,6 +2,8 @@ import { app, BrowserWindow, Menu, Tray, ipcMain, nativeImage, safeStorage, shel
 import fs from 'node:fs';
 import path from 'node:path';
 import { LocalEngineManager } from './local-engine';
+import { OTA_PLATFORM_IDS, type OtaPlatformId } from './ota-platforms';
+import { OtaScraperManager } from './ota-scraper';
 import { isPrereleaseVersion, type UpdatePreferences } from './update-utils';
 import { AppUpdaterManager } from './updater';
 
@@ -10,11 +12,14 @@ interface DesktopConfig {
   remoteUrl: string;
   autoCheckUpdates: boolean;
   allowPrerelease: boolean;
+  otaEnabledPlatforms?: Partial<Record<OtaPlatformId, boolean>>;
+  otaShowScraperWindow?: boolean;
 }
 
 let mainWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let engine: LocalEngineManager | null = null;
+let otaScraper: OtaScraperManager | null = null;
 let updater: AppUpdaterManager | null = null;
 let isQuitting = false;
 
@@ -30,6 +35,15 @@ function defaultAllowPrerelease(): boolean {
   return isPrereleaseVersion(app.getVersion());
 }
 
+function defaultOtaEnabledPlatforms(): Record<OtaPlatformId, boolean> {
+  return {
+    ctrip: true,
+    fliggy: true,
+    ly: true,
+    qunar: true,
+  };
+}
+
 function readConfig(): DesktopConfig {
   try {
     const raw = fs.readFileSync(configFilePath(), 'utf-8');
@@ -40,6 +54,12 @@ function readConfig(): DesktopConfig {
       autoCheckUpdates: typeof parsed.autoCheckUpdates === 'boolean' ? parsed.autoCheckUpdates : true,
       allowPrerelease:
         typeof parsed.allowPrerelease === 'boolean' ? parsed.allowPrerelease : defaultAllowPrerelease(),
+      otaEnabledPlatforms:
+        parsed.otaEnabledPlatforms && typeof parsed.otaEnabledPlatforms === 'object'
+          ? { ...defaultOtaEnabledPlatforms(), ...parsed.otaEnabledPlatforms }
+          : defaultOtaEnabledPlatforms(),
+      otaShowScraperWindow:
+        typeof parsed.otaShowScraperWindow === 'boolean' ? parsed.otaShowScraperWindow : false,
     };
   } catch {
     return {
@@ -47,6 +67,8 @@ function readConfig(): DesktopConfig {
       remoteUrl: '',
       autoCheckUpdates: true,
       allowPrerelease: defaultAllowPrerelease(),
+      otaEnabledPlatforms: defaultOtaEnabledPlatforms(),
+      otaShowScraperWindow: false,
     };
   }
 }
@@ -284,11 +306,106 @@ function registerIpc(): void {
     if (!updater) return null;
     return updater.setPreferences(prefs);
   });
+
+  // Built-in OTA login & scraper IPC
+  ipcMain.handle('desktop:ota-get-status', async () => {
+    if (!otaScraper) return null;
+    return otaScraper.refreshLoginStates();
+  });
+  ipcMain.handle('desktop:ota-open-login', async (_event, platformId: OtaPlatformId) => {
+    if (!otaScraper || !OTA_PLATFORM_IDS.includes(platformId)) return null;
+    return otaScraper.openLoginWindow(platformId);
+  });
+  ipcMain.handle('desktop:ota-logout', async (_event, platformId: OtaPlatformId) => {
+    if (!otaScraper || !OTA_PLATFORM_IDS.includes(platformId)) return null;
+    return otaScraper.logoutPlatform(platformId);
+  });
+  ipcMain.handle('desktop:ota-set-enabled', (_event, platformId: OtaPlatformId, enabled: boolean) => {
+    if (!otaScraper || !OTA_PLATFORM_IDS.includes(platformId)) return null;
+    return otaScraper.setPlatformEnabled(platformId, enabled);
+  });
+  ipcMain.handle('desktop:ota-set-show-window', (_event, show: boolean) => {
+    if (!otaScraper) return null;
+    return otaScraper.setShowScraperWindow(show);
+  });
+  ipcMain.handle(
+    'desktop:ota-test-scrape',
+    async (
+      _event,
+      params: {
+        from: string;
+        to: string;
+        date: string;
+        fromName?: string;
+        toName?: string;
+        fromAirports?: string[];
+        toAirports?: string[];
+        platforms?: OtaPlatformId[];
+      },
+    ) => {
+      if (!otaScraper) return { ok: false, offers: [], state: null, error: '采集器未初始化' };
+      const req = {
+        from: (params.from || 'KMG').toUpperCase(),
+        to: (params.to || 'BJS').toUpperCase(),
+        date: params.date,
+        fromName: params.fromName || params.from || '昆明',
+        toName: params.toName || params.to || '北京',
+        fromAirports: params.fromAirports,
+        toAirports: params.toAirports,
+      };
+      const result = await otaScraper.scrape(req, params.platforms);
+      const scraperUrl = engine?.getStatus().scraperUrl;
+      if (scraperUrl && result.offers.length > 0) {
+        await fetch(`${scraperUrl}/api/offers`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            from: req.from,
+            to: req.to,
+            date: req.date,
+            from_airports: req.fromAirports,
+            to_airports: req.toAirports,
+            offers: result.offers,
+          }),
+        }).catch(() => {});
+      }
+      return { ok: true, ...result };
+    },
+  );
 }
 
 app.whenReady().then(async () => {
   const repoRoot = path.resolve(__dirname, '../../..');
-  engine = new LocalEngineManager(app.isPackaged, app.getPath('userData'), repoRoot);
+  otaScraper = new OtaScraperManager({
+    getPreferences: () => {
+      const latest = readConfig();
+      return {
+        enabledPlatforms: { ...defaultOtaEnabledPlatforms(), ...(latest.otaEnabledPlatforms || {}) },
+        showScraperWindow: Boolean(latest.otaShowScraperWindow),
+      };
+    },
+    savePreferences: (prefs) => {
+      const latest = readConfig();
+      writeConfig({
+        ...latest,
+        otaEnabledPlatforms: prefs.enabledPlatforms,
+        otaShowScraperWindow: prefs.showScraperWindow,
+      });
+    },
+    onStatusChanged: (state) => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('desktop:ota-status', state);
+      }
+    },
+  });
+  await otaScraper.startCallbackServer();
+
+  engine = new LocalEngineManager(
+    app.isPackaged,
+    app.getPath('userData'),
+    repoRoot,
+    () => otaScraper?.getCallbackConfig() ?? null,
+  );
   const cfg = readConfig();
   if (cfg.mode === 'local') {
     await engine.start();
@@ -319,6 +436,9 @@ app.whenReady().then(async () => {
     },
     onBeforeInstall: async () => {
       isQuitting = true;
+      if (otaScraper) {
+        await otaScraper.stopCallbackServer();
+      }
       if (engine) {
         await engine.stop();
       }
@@ -347,9 +467,10 @@ app.whenReady().then(async () => {
 app.on('before-quit', async (event) => {
   if (isQuitting) return;
   isQuitting = true;
-  if (engine) {
+  if (engine || otaScraper) {
     event.preventDefault();
-    await engine.stop();
+    if (otaScraper) await otaScraper.stopCallbackServer();
+    if (engine) await engine.stop();
     app.quit();
   }
 });

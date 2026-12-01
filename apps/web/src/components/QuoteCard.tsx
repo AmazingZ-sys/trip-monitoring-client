@@ -40,6 +40,11 @@ function QuoteColumn({
   const isStale = Boolean(result?.stale);
   const targetUrl = safeHttpsUrl(quote?.url) || safeHttpsUrl(fallbackUrl);
   const reference = isFlight ? result?.reference : undefined;
+  const comparisons = isFlight ? result?.comparisons || [] : [];
+  const spread =
+    comparisons.length >= 2
+      ? Math.round(Number(comparisons[comparisons.length - 1].price) - Number(comparisons[0].price))
+      : 0;
 
   return (
     <div className="flex flex-col justify-between rounded-xl border border-slate-200/80 bg-slate-50/60 p-4">
@@ -145,6 +150,58 @@ function QuoteColumn({
             <p className="text-[11px] text-sky-700 mt-0.5">
               {reference.service ? `${reference.service} · ` : ''}含税口径及余票待核实
             </p>
+          </div>
+        )}
+
+        {comparisons.length > 0 && (
+          <div className="mt-3 rounded-xl border border-slate-200 bg-white p-2.5 space-y-1.5">
+            <div className="flex items-center justify-between gap-2 text-[11px]">
+              <span className="font-semibold text-slate-700">多平台比价 · {comparisons.length} 个渠道</span>
+              {spread > 0 && (
+                <span className="rounded-full bg-emerald-50 px-2 py-0.5 font-medium text-emerald-700">
+                  价差 ¥{spread}
+                </span>
+              )}
+            </div>
+            <div className="divide-y divide-slate-100">
+              {comparisons.map((item, idx) => {
+                const link = safeHttpsUrl(item.url);
+                const taxLabel = item.estimated_tax ? '估算含税' : item.tax_included ? '含税' : '裸价';
+                return (
+                  <div key={`${item.channel}-${idx}`} className="py-1.5 flex items-center justify-between gap-2 text-xs">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <span className="font-medium text-slate-800 truncate">{item.channel_name}</span>
+                        {idx === 0 && (
+                          <span className="rounded bg-emerald-100 px-1 py-0.2 text-[10px] font-semibold text-emerald-800">
+                            最低
+                          </span>
+                        )}
+                        <span className="text-[10px] text-slate-400">{taxLabel}</span>
+                      </div>
+                      {(item.service || item.departure) && (
+                        <p className="text-[11px] text-slate-500 truncate">
+                          {[item.service, item.departure].filter(Boolean).join(' · ')}
+                        </p>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span className="font-bold text-slate-900 tabular-nums">¥{item.price}</span>
+                      {link && (
+                        <button
+                          type="button"
+                          onClick={() => openExternalUrl(link)}
+                          title={`打开 ${item.channel_name}`}
+                          className="text-sky-600 hover:text-sky-800"
+                        >
+                          <ExternalLink className="w-3 h-3" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
           </div>
         )}
       </div>

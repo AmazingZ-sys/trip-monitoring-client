@@ -1,3 +1,5 @@
+@import "react-day-picker/style.css";
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
@@ -6,4 +8,63 @@
   body {
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
   }
+}
+
+.farewatch-calendar .rdp-root {
+  --rdp-accent-color: #0f172a;
+  --rdp-accent-background-color: #e0f2fe;
+  --rdp-today-color: #0284c7;
+  --rdp-day-height: 36px;
+  --rdp-day-width: 36px;
+  --rdp-day_button-height: 34px;
+  --rdp-day_button-width: 34px;
+  --rdp-day_button-border-radius: 10px;
+  --rdp-nav-height: 36px;
+  --rdp-nav_button-height: 28px;
+  --rdp-nav_button-width: 28px;
+  font-size: 13px;
+  width: 100%;
+}
+
+.farewatch-calendar .rdp-month {
+  width: 100%;
+}
+
+.farewatch-calendar .rdp-month_grid {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.farewatch-calendar .rdp-month_caption {
+  font-size: 14px;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.farewatch-calendar .rdp-weekday {
+  font-size: 11px;
+  font-weight: 600;
+  color: #64748b;
+}
+
+.farewatch-calendar .rdp-watched .rdp-day_button {
+  position: relative;
+  font-weight: 600;
+  color: #0369a1;
+}
+
+.farewatch-calendar .rdp-watched .rdp-day_button::after {
+  content: "";
+  position: absolute;
+  bottom: 3px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 4px;
+  height: 4px;
+  border-radius: 9999px;
+  background-color: #10b981;
+}
+
+.farewatch-calendar .rdp-selected .rdp-day_button::after {
+  background-color: #38bdf8;
 }

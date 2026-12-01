@@ -9,10 +9,12 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
+from ..routes import AIRPORT_NAMES, DEFAULT_ROUTE, airport_label, ctrip_search_url
 
-AIRPORTS = {'KMG': '昆明长水', 'PEK': '北京首都', 'PKX': '北京大兴'}
+
+AIRPORTS = AIRPORT_NAMES
 DESTINATIONS = ('PEK', 'PKX')
-HTTP_TIMEOUT = 12
+HTTP_TIMEOUT = 45
 MAX_RESPONSE_BYTES = 4 * 1024 * 1024
 
 
@@ -90,22 +92,30 @@ def _safe_https_url(value) -> str | None:
     return None
 
 
-def _ctrip_fallback_url(day: str) -> str:
-    return 'https://flights.ctrip.com/online/list/oneway-kmg-bjs?' + urlencode({'depdate': day, 'adult': 1})
-
-
-def _normalize_offer(raw: dict, travel_day: str) -> dict | None:
+def _normalize_offer(raw: dict, travel_day: str, route: dict | None = None) -> dict | None:
     if not isinstance(raw, dict):
         return None
-    from_code = _text(raw.get('from_code') or raw.get('from') or 'KMG').upper()
-    to_code = _text(raw.get('to_code') or raw.get('to') or 'PEK').upper()
-    if from_code != 'KMG' or to_code not in DESTINATIONS:
+    effective = route or DEFAULT_ROUTE
+    from_airports = effective.get('from_airports') or [effective['from_code']]
+    to_airports = effective.get('to_airports') or [effective['to_code']]
+    allowed_from = {effective['from_code'], *from_airports}
+    allowed_to = {effective['to_code'], *to_airports}
+
+    from_code = _text(raw.get('from_code') or raw.get('from') or from_airports[0]).upper()
+    to_code = _text(raw.get('to_code') or raw.get('to') or to_airports[0]).upper()
+    if from_code not in allowed_from or to_code not in allowed_to:
         return None
+    if from_code not in from_airports:
+        from_code = from_airports[0]
+    if to_code not in to_airports:
+        to_code = to_airports[0]
+
     price = _money(raw.get('price') or raw.get('total_price') or raw.get('fare'))
     if price is None:
         return None
 
     channel_name = _text(raw.get('channel_name') or raw.get('channel') or raw.get('source') or 'OTA采集')
+    channel_code = _text(raw.get('channel') or channel_name).lower()
     flight_no = _text(raw.get('flight_no') or raw.get('flight_number'))
     airline = _text(raw.get('airline'))
     service = ' '.join(part for part in (flight_no, airline) if part) or channel_name
@@ -115,10 +125,10 @@ def _normalize_offer(raw: dict, travel_day: str) -> dict | None:
     tax_amount = _money(raw.get('tax_amount'))
     airport_fee = _money(raw.get('airport_fee'))
     fuel_fee = _money(raw.get('fuel_fee'))
-    url = _safe_https_url(raw.get('url')) or _ctrip_fallback_url(travel_day)
+    url = _safe_https_url(raw.get('url')) or ctrip_search_url(effective, travel_day)
 
     return {
-        'channel': _text(raw.get('channel') or channel_name),
+        'channel': channel_code,
         'channel_name': channel_name,
         'price': price,
         'tax_included': tax_included,
@@ -130,12 +140,14 @@ def _normalize_offer(raw: dict, travel_day: str) -> dict | None:
         'arrival': arrival,
         'from_code': from_code,
         'to_code': to_code,
+        'from_station': airport_label(from_code, effective.get('from_name', '')),
+        'to_station': airport_label(to_code, effective.get('to_name', '')),
         'cabin': _text(raw.get('cabin')) or '经济舱',
         'url': url,
     }
 
 
-def _extract_offers_from_native_state(payload: dict, travel_day: str) -> list[dict]:
+def _extract_offers_from_native_state(payload: dict, travel_day: str, route: dict | None = None) -> list[dict]:
     """Fallback parser if TICKET_MONITOR_URL points directly to upstream ticket-monitoring /api/state."""
     rows = payload.get('flights') or payload.get('rows') or payload.get('prices') or []
     if not isinstance(rows, list):
@@ -147,33 +159,42 @@ def _extract_offers_from_native_state(payload: dict, travel_day: str) -> list[di
         dep_date = _text(item.get('date') or item.get('dep_date') or item.get('travel_date'))
         if dep_date and dep_date[:10] != travel_day:
             continue
-        normalized = _normalize_offer(item, travel_day)
+        normalized = _normalize_offer(item, travel_day, route=route)
         if normalized:
             offers.append(normalized)
     return offers
 
 
-def fetch_offers(travel_date: date, *, base_url: str, token: str = '') -> list[dict]:
+def fetch_offers(travel_date: date, *, base_url: str, token: str = '', route: dict | None = None) -> list[dict]:
     """Fetch normalized flight offers from ticket-monitoring bridge or native /api/state."""
     if not base_url:
         return []
+    effective = route or DEFAULT_ROUTE
     day = travel_date.isoformat()
     base = base_url.rstrip('/')
-    query = urlencode({'from': 'KMG', 'to': 'BJS', 'date': day})
+    query = urlencode({
+        'from': effective['from_code'],
+        'to': effective['to_code'],
+        'date': day,
+        'from_name': effective.get('from_name', ''),
+        'to_name': effective.get('to_name', ''),
+        'from_airports': ','.join(effective.get('from_airports') or [effective['from_code']]),
+        'to_airports': ','.join(effective.get('to_airports') or [effective['to_code']]),
+    })
     try:
         payload = _request_json(f'{base}/api/flights?{query}', token=token)
         raw_offers = payload.get('offers')
         if isinstance(raw_offers, list):
-            return [offer for item in raw_offers if (offer := _normalize_offer(item, day))]
+            return [offer for item in raw_offers if (offer := _normalize_offer(item, day, route=effective))]
     except TicketMonitorError as exc:
         if 'HTTP 404' not in str(exc):
             raise
     state_payload = _request_json(f'{base}/api/state', token=token)
-    return _extract_offers_from_native_state(state_payload, day)
+    return _extract_offers_from_native_state(state_payload, day, route=effective)
 
 
 def _to_quote_tuple(offer: dict, *, estimate_tax: bool, est_airport: Decimal, est_fuel: Decimal):
-    """Convert an offer into (quote_dict, source_label, is_verified_or_estimated)."""
+    """Convert an offer into (quote_dict, source_label, comparison_entry)."""
     price = offer['price']
     if offer['tax_included']:
         airport = offer['airport_fee']
@@ -195,12 +216,27 @@ def _to_quote_tuple(offer: dict, *, estimate_tax: bool, est_airport: Decimal, es
             'service': offer['service'],
             'departure': offer['departure'],
             'arrival': offer['arrival'],
-            'from_station': f"{AIRPORTS[offer['from_code']]} ({offer['from_code']})",
-            'to_station': f"{AIRPORTS[offer['to_code']]} ({offer['to_code']})",
+            'from_station': offer['from_station'],
+            'to_station': offer['to_station'],
             'seat': offer['cabin'],
             'url': offer['url'],
         }
-        return quote, f"{offer['channel_name']}（ticket-monitoring）"
+        comparison = {
+            'channel': offer['channel'],
+            'channel_name': offer['channel_name'],
+            'price': format(price, '.2f'),
+            'bare_price': None,
+            'tax_included': True,
+            'estimated_tax': False,
+            'service': offer['service'],
+            'departure': offer['departure'],
+            'arrival': offer['arrival'],
+            'from_station': offer['from_station'],
+            'to_station': offer['to_station'],
+            'seat': offer['cabin'],
+            'url': offer['url'],
+        }
+        return quote, f"{offer['channel_name']}（ticket-monitoring）", comparison
 
     if estimate_tax:
         total = price + est_airport + est_fuel
@@ -213,21 +249,56 @@ def _to_quote_tuple(offer: dict, *, estimate_tax: bool, est_airport: Decimal, es
             'service': offer['service'],
             'departure': offer['departure'],
             'arrival': offer['arrival'],
-            'from_station': f"{AIRPORTS[offer['from_code']]} ({offer['from_code']})",
-            'to_station': f"{AIRPORTS[offer['to_code']]} ({offer['to_code']})",
+            'from_station': offer['from_station'],
+            'to_station': offer['to_station'],
             'seat': offer['cabin'],
             'url': offer['url'],
         }
-        return quote, f"{offer['channel_name']}（ticket-monitoring · 估算含税）"
+        comparison = {
+            'channel': offer['channel'],
+            'channel_name': offer['channel_name'],
+            'price': format(total, '.2f'),
+            'bare_price': format(price, '.2f'),
+            'tax_included': True,
+            'estimated_tax': True,
+            'service': offer['service'],
+            'departure': offer['departure'],
+            'arrival': offer['arrival'],
+            'from_station': offer['from_station'],
+            'to_station': offer['to_station'],
+            'seat': offer['cabin'],
+            'url': offer['url'],
+        }
+        return quote, f"{offer['channel_name']}（ticket-monitoring · 估算含税）", comparison
 
-    return None, None
+    comparison = {
+        'channel': offer['channel'],
+        'channel_name': offer['channel_name'],
+        'price': format(price, '.2f'),
+        'bare_price': format(price, '.2f'),
+        'tax_included': False,
+        'estimated_tax': False,
+        'service': offer['service'],
+        'departure': offer['departure'],
+        'arrival': offer['arrival'],
+        'from_station': offer['from_station'],
+        'to_station': offer['to_station'],
+        'seat': offer['cabin'],
+        'url': offer['url'],
+    }
+    return None, None, comparison
 
 
-def lookup_ticket_monitor(travel_date: date, *, keys: dict) -> tuple[list[tuple[dict, str]], dict | None]:
-    """Return (verifiable_or_estimated_quotes, cheapest_bare_reference)."""
+def lookup_ticket_monitor_detailed(
+    travel_date: date,
+    *,
+    keys: dict,
+    route: dict | None = None,
+) -> tuple[list[tuple[dict, str]], dict | None, list[dict]]:
+    """Return (verifiable_or_estimated_quotes, cheapest_bare_reference, comparisons)."""
     base_url = (keys or {}).get('ticket_monitor_url', '').strip()
     if not base_url:
-        return [], None
+        return [], None, []
     token = (keys or {}).get('ticket_monitor_token', '').strip()
     estimate_tax = bool((keys or {}).get('ticket_monitor_estimate_tax', False))
     try:
@@ -236,11 +307,12 @@ def lookup_ticket_monitor(travel_date: date, *, keys: dict) -> tuple[list[tuple[
     except InvalidOperation:
         est_airport, est_fuel = Decimal('50'), Decimal('20')
 
-    offers = fetch_offers(travel_date, base_url=base_url, token=token)
+    offers = fetch_offers(travel_date, base_url=base_url, token=token, route=route)
     quotes = []
     bare_offers = []
+    comparisons = []
     for offer in offers:
-        quote, source = _to_quote_tuple(
+        quote, source, comparison = _to_quote_tuple(
             offer,
             estimate_tax=estimate_tax,
             est_airport=est_airport,
@@ -248,6 +320,8 @@ def lookup_ticket_monitor(travel_date: date, *, keys: dict) -> tuple[list[tuple[
         )
         if quote and source:
             quotes.append((quote, source))
+        if comparison:
+            comparisons.append(comparison)
         if not offer['tax_included']:
             bare_offers.append(offer)
 
@@ -261,17 +335,29 @@ def lookup_ticket_monitor(travel_date: date, *, keys: dict) -> tuple[list[tuple[
             'service': cheapest_bare['service'],
             'departure': cheapest_bare['departure'],
             'arrival': cheapest_bare['arrival'],
-            'to_station': f"{AIRPORTS[cheapest_bare['to_code']]} ({cheapest_bare['to_code']})",
+            'to_station': cheapest_bare['to_station'],
             'tax_included': False,
         }
+    return quotes, reference, comparisons
+
+
+def lookup_ticket_monitor(
+    travel_date: date,
+    *,
+    keys: dict,
+    route: dict | None = None,
+) -> tuple[list[tuple[dict, str]], dict | None]:
+    """Return (verifiable_or_estimated_quotes, cheapest_bare_reference)."""
+    quotes, reference, _ = lookup_ticket_monitor_detailed(travel_date, keys=keys, route=route)
     return quotes, reference
 
 
 class TicketMonitorCalendar:
     """Reference calendar adapter used by Worker when no tax-inclusive flight quote is available."""
 
-    def __init__(self, keys_loader):
+    def __init__(self, keys_loader, route_loader=None):
         self._keys_loader = keys_loader
+        self._route_loader = route_loader
 
     def lookup(self, travel_date: date, *, today: date | None = None) -> dict | None:
         if today is not None and travel_date < today:
@@ -279,25 +365,33 @@ class TicketMonitorCalendar:
         keys = self._keys_loader()
         if not keys.get('ticket_monitor_url'):
             return None
+        route = self._route_loader() if self._route_loader else None
         try:
-            _, reference = lookup_ticket_monitor(travel_date, keys=keys)
+            _, reference = lookup_ticket_monitor(travel_date, keys=keys, route=route)
             return reference
         except TicketMonitorError:
             return None
 
 
-def sync_watch_dates(dates: list[str], *, keys: dict) -> None:
+def sync_watch_dates(dates: list[str], *, keys: dict, route: dict | None = None) -> None:
     """Best-effort sync of watched dates to ticket-scraper sidecar."""
     base_url = (keys or {}).get('ticket_monitor_url', '').strip()
     if not base_url:
         return
+    effective = route or DEFAULT_ROUTE
     token = (keys or {}).get('ticket_monitor_token', '').strip()
     try:
         _request_json(
             f"{base_url.rstrip('/')}/api/watch-dates",
             method='POST',
             token=token,
-            body={'dates': dates, 'from': 'KMG', 'to': 'BJS'},
+            body={
+                'dates': dates,
+                'from': effective['from_code'],
+                'to': effective['to_code'],
+                'from_name': effective.get('from_name', ''),
+                'to_name': effective.get('to_name', ''),
+            },
         )
     except TicketMonitorError:
         pass

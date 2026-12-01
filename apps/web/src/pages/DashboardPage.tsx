@@ -1,10 +1,11 @@
 import {
+  AlertTriangle,
   Bell,
-  CalendarPlus,
   Database as DatabaseIcon,
   Download,
   ExternalLink,
   LogOut,
+  MapPin,
   RefreshCw,
   Server,
   Shield,
@@ -19,7 +20,10 @@ import {
   type AppState,
   type FarewatchClient,
   type NotifyChannelId,
+  type OtaManagerState,
+  type RouteSettings,
 } from '@farewatch/shared';
+import { DatePickerPanel } from '../components/DatePickerPanel';
 import { DateQuoteCard } from '../components/QuoteCard';
 import { isDesktopApp, openExternalUrl, type AppUpdateState, type ConnectionMode } from '../platform/bridge';
 
@@ -30,10 +34,12 @@ interface DashboardPageProps {
   updateState: AppUpdateState | null;
   onOpenSources: () => void;
   onOpenNotify: () => void;
+  onOpenRoute: () => void;
   onOpenAuth: () => void;
   onOpenServer: () => void;
   onOpenUpdate: () => void;
   onLogout: () => void;
+  onStateSync?: (route?: RouteSettings, nextDate?: string) => void;
   refreshTick: number;
 }
 
@@ -44,18 +50,18 @@ export function DashboardPage({
   updateState,
   onOpenSources,
   onOpenNotify,
+  onOpenRoute,
   onOpenAuth,
   onOpenServer,
   onOpenUpdate,
   onLogout,
+  onStateSync,
   refreshTick,
 }: DashboardPageProps) {
   const [bannerDismissedVersion, setBannerDismissedVersion] = useState<string | null>(null);
   const [state, setState] = useState<AppState | null>(null);
+  const [otaState, setOtaState] = useState<OtaManagerState | null>(null);
   const [loadError, setLoadError] = useState('');
-  const [singleDate, setSingleDate] = useState('');
-  const [bulkDates, setBulkDates] = useState('');
-  const [dateFeedback, setDateFeedback] = useState<{ text: string; error: boolean }>({ text: '', error: false });
   const [checkFeedback, setCheckFeedback] = useState<{ text: string; error: boolean }>({ text: '', error: false });
   const [pushFeedback, setPushFeedback] = useState<{ text: string; error: boolean }>({ text: '', error: false });
   const [checking, setChecking] = useState(false);
@@ -65,11 +71,13 @@ export function DashboardPage({
     try {
       const next = await client.getState();
       setState(next);
+      const nextActive = next.dates.find((d) => d.date >= next.today)?.date;
+      onStateSync?.(next.route, nextActive);
       setLoadError('');
     } catch (err) {
       setLoadError(err instanceof Error ? err.message : '读取监控状态失败，正在重连…');
     }
-  }, [client]);
+  }, [client, onStateSync]);
 
   useEffect(() => {
     fetchState();
@@ -77,23 +85,24 @@ export function DashboardPage({
     return () => clearInterval(timer);
   }, [fetchState, refreshTick]);
 
-  async function handleAddDates(event: React.FormEvent) {
-    event.preventDefault();
-    const values = Array.from(
-      new Set([singleDate, ...bulkDates.split(/[\s,，、；;]+/)].map((s) => s.trim()).filter(Boolean)),
-    );
-    if (!values.length) {
-      setDateFeedback({ text: '请输入或选择出发日期', error: true });
-      return;
-    }
+  useEffect(() => {
+    if (!isDesktopApp()) return;
+    window.desktopBridge?.getOtaStatus?.().then((res) => {
+      if (res) setOtaState(res);
+    }).catch(() => {});
+    const unsub = window.desktopBridge?.onOtaStatus?.((next) => {
+      setOtaState(next);
+    });
+    return () => unsub?.();
+  }, []);
+
+  async function handleAddDatesFromPicker(values: string[]): Promise<{ ok: boolean; error?: string; count?: number }> {
     try {
       const res = await client.addDates(values);
-      setSingleDate('');
-      setBulkDates('');
-      setDateFeedback({ text: `已保存 ${res.dates.length} 个日期`, error: false });
       await fetchState();
+      return { ok: true, count: res.dates.length };
     } catch (err) {
-      setDateFeedback({ text: err instanceof Error ? err.message : '添加失败', error: true });
+      return { ok: false, error: err instanceof Error ? err.message : '添加失败' };
     }
   }
 
@@ -155,6 +164,12 @@ export function DashboardPage({
   const showUpdateBanner = Boolean(
     hasUpdate && updateState?.latestVersion && bannerDismissedVersion !== updateState.latestVersion,
   );
+  const otaAttention =
+    otaState?.platforms.filter(
+      (p) => p.enabled && (p.loginState === 'needs_login' || p.loginState === 'verification_required'),
+    ) || [];
+  const route = state?.route;
+  const dailyEnabled = state?.schedule_settings?.daily_enabled ?? true;
 
   return (
     <div className="min-h-screen flex flex-col bg-slate-50">
@@ -254,23 +269,59 @@ export function DashboardPage({
             </div>
           </div>
         )}
+        {otaAttention.length > 0 && (
+          <div className="rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 flex items-center justify-between gap-3 flex-wrap">
+            <div className="flex items-center gap-2.5 text-xs text-amber-950">
+              <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+              <span>
+                以下内置 OTA 渠道需要登录或手动完成验证：{otaAttention.map((p) => p.name).join('、')}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={onOpenSources}
+              className="rounded-xl bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-700"
+            >
+              前往登录 / 验证
+            </button>
+          </div>
+        )}
         <section className="rounded-2xl bg-slate-900 text-white p-5 sm:p-6 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
             <p className="text-xs font-medium text-sky-300 tracking-wide uppercase">单人单程人民币 · 机票 + 12306 动车</p>
-            <h1 className="text-2xl sm:text-3xl font-bold mt-1 flex items-center gap-2">
-              <span>昆明</span>
-              <span className="text-sky-400">→</span>
-              <span>北京</span>
-            </h1>
+            <div className="flex items-center gap-3 flex-wrap mt-1">
+              <h1 className="text-2xl sm:text-3xl font-bold flex items-center gap-2">
+                <span>{route?.from_name || '昆明'}</span>
+                <span className="text-sky-400">→</span>
+                <span>{route?.to_name || '北京'}</span>
+              </h1>
+              <button
+                type="button"
+                onClick={onOpenRoute}
+                className="inline-flex items-center gap-1 rounded-xl border border-slate-700 bg-slate-800/80 px-2.5 py-1 text-xs font-medium text-slate-200 hover:bg-slate-700"
+              >
+                <MapPin className="w-3.5 h-3.5 text-sky-400" />
+                <span>切换航线</span>
+              </button>
+            </div>
             <p className="text-xs sm:text-sm text-slate-300 mt-1">
-              机票核验含税总价与 OTA 采集参考 · 铁路 12306 动卧优先比价
+              {route
+                ? `${route.from_airports.join('/')} → ${route.to_airports.join('/')} · 多平台实时比价与 12306 动卧优先`
+                : '机票核验含税总价与 OTA 采集参考 · 铁路 12306 动卧优先比价'}
             </p>
           </div>
           <div className="flex items-center gap-6 sm:gap-8">
-            <div>
-              <p className="text-xs text-slate-400">每日查询</p>
+            <button
+              type="button"
+              onClick={onOpenNotify}
+              title="点击修改每日查询与通知时间"
+              className="text-left group"
+            >
+              <p className="text-xs text-slate-400 group-hover:text-sky-300 transition">
+                每日推送 {!dailyEnabled ? '（已暂停）' : '✎'}
+              </p>
               <p className="text-xl font-bold tabular-nums">{state?.schedule || '—'}</p>
-            </div>
+            </button>
             <div>
               <p className="text-xs text-slate-400">监控日期</p>
               <p className="text-xl font-bold tabular-nums">{state ? activeDates : '—'}</p>
@@ -331,48 +382,11 @@ export function DashboardPage({
           </section>
 
           <aside className="lg:col-span-4 space-y-5">
-            <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm space-y-3.5">
-              <div className="flex items-center gap-2">
-                <CalendarPlus className="w-4 h-4 text-slate-700" />
-                <h2 className="text-base font-bold text-slate-900">添加监控日期</h2>
-              </div>
-              <form onSubmit={handleAddDates} className="space-y-3">
-                <div>
-                  <label htmlFor="single-date" className="block text-xs font-medium text-slate-700 mb-1">
-                    出发日期
-                  </label>
-                  <input
-                    id="single-date"
-                    type="date"
-                    min={state?.today}
-                    value={singleDate}
-                    onChange={(e) => setSingleDate(e.target.value)}
-                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-sky-500 focus:outline-none"
-                  />
-                </div>
-                <details className="rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-2">
-                  <summary className="cursor-pointer text-xs font-medium text-slate-700 select-none">批量添加日期</summary>
-                  <textarea
-                    rows={3}
-                    value={bulkDates}
-                    onChange={(e) => setBulkDates(e.target.value)}
-                    placeholder="YYYY-MM-DD，每行或逗号分隔"
-                    className="mt-2 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs focus:border-sky-500 focus:outline-none"
-                  />
-                </details>
-                <button
-                  type="submit"
-                  className="w-full rounded-xl border border-slate-300 bg-white py-2 text-sm font-semibold text-slate-800 hover:bg-slate-50"
-                >
-                  添加日期
-                </button>
-                {dateFeedback.text && (
-                  <p className={`text-xs ${dateFeedback.error ? 'text-rose-600' : 'text-emerald-700'}`}>
-                    {dateFeedback.text}
-                  </p>
-                )}
-              </form>
-            </section>
+            <DatePickerPanel
+              today={state?.today}
+              existingDates={state ? state.dates.map((d) => d.date) : []}
+              onAddDates={handleAddDatesFromPicker}
+            />
 
             <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm space-y-3.5">
               <div className="flex items-center justify-between gap-2">

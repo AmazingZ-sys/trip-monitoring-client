@@ -4,7 +4,6 @@ from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from threading import Event, Thread
 from time import time as timestamp
-from urllib.parse import urlencode
 
 from .db import Database, TEST_TITLE
 from .notify import NotificationError, configured_channels, send_notification
@@ -12,6 +11,8 @@ from .push_settings import load_settings
 from .providers.flight import lookup_flight
 from .providers.rail import lookup_rail
 from .providers.ticket_monitor import TicketMonitorCalendar
+from .routes import DEFAULT_ROUTE, airport_label, ctrip_search_url, load_route_settings
+from .schedule_settings import load_schedule_settings, parse_clock
 from .source_settings import load_source_keys
 
 
@@ -30,7 +31,29 @@ def shanghai_now():
     return datetime.now(SHANGHAI)
 
 
-def quote_text(kind, result, travel_date):
+def _comparison_summary(comparisons: list[dict]) -> str:
+    items = []
+    for entry in comparisons[:6]:
+        if not isinstance(entry, dict) or not entry.get('price'):
+            continue
+        channel_name = entry.get('channel_name') or entry.get('channel') or 'OTA'
+        if entry.get('estimated_tax'):
+            tax_tag = '估算含税'
+        elif entry.get('tax_included'):
+            tax_tag = '含税'
+        else:
+            tax_tag = '裸价'
+        meta_parts = [tax_tag]
+        if entry.get('service'):
+            svc = entry['service']
+            if entry.get('departure'):
+                svc = f"{svc} {entry['departure']}"
+            meta_parts.append(svc)
+        items.append(f"{channel_name} ¥{entry['price']}({' · '.join(meta_parts)})")
+    return ' | '.join(items)
+
+
+def quote_text(kind, result, travel_date, route=None):
     if not result:
         return '未查询'
     current = result
@@ -42,17 +65,22 @@ def quote_text(kind, result, travel_date):
     quote = current.get('quote') or {}
     message = result.get('message') or ''
     reference = result.get('reference')
+    comparisons = result.get('comparisons') if kind == 'flight' else None
+    comp_line = ''
+    if isinstance(comparisons, list) and (len(comparisons) >= 2 or (len(comparisons) >= 1 and not quote.get('total'))):
+        summary = _comparison_summary(comparisons)
+        if summary:
+            comp_line = f"\n  多平台比价：{summary}"
     ref_text = ''
     if isinstance(reference, dict) and reference.get('price'):
         ref_source = reference.get('source') or 'OTA'
         ref_url = f" · {reference['url']}" if reference.get('url') else ''
         ref_text = f"（参考价 ¥{reference['price']} · {ref_source}，含税口径及余票待核实{ref_url}）"
     if not quote.get('total'):
-        link = LINKS[kind]
-        if kind == 'flight':
-            link += '?' + urlencode({'depdate': travel_date, 'adult': 1})
+        link = ctrip_search_url(route, travel_date) if kind == 'flight' else LINKS['rail']
         base_msg = f"{message or '暂无可购报价'} · {link}"
-        return f"{base_msg} {ref_text}".strip() if ref_text else base_msg
+        text = f"{base_msg} {ref_text}".strip() if ref_text else base_msg
+        return f"{text}{comp_line}"
     trip = ' '.join(part for part in (quote.get('service'), quote.get('seat')) if part)
     line = f"{prefix}¥{quote['total']} · {trip}"
     if quote.get('departure'):
@@ -73,48 +101,97 @@ def quote_text(kind, result, travel_date):
         line += f" · {quote['url']}"
     if ref_text:
         line += f" · {ref_text}"
-    return line
+    return f"{line}{comp_line}"
 
 
-def daily_report(schedule_day, rows, demo=False):
-    title = f'昆明 → 北京 · {schedule_day} 票价日报'
+def daily_report(schedule_day, rows, demo=False, route=None, manual=False):
+    effective = route or DEFAULT_ROUTE
+    label = '手动比价快报' if manual else '票价日报'
+    title = f"{effective['from_name']} → {effective['to_name']} · {schedule_day} {label}"
     if demo:
         title = f'演示 · {title}'
     sections = ['单人单程人民币报价 · 北京时间']
     for row in rows:
         lines = [row['date']]
-        for kind, label in NAMES.items():
-            lines.append(f"{label} {quote_text(kind, row['results'].get(kind), row['date'])}")
+        for kind, kind_label in NAMES.items():
+            lines.append(f"{kind_label} {quote_text(kind, row['results'].get(kind), row['date'], route=effective)}")
         sections.append('\n'.join(lines))
     return title, '\n\n'.join(sections)
 
 
-def demo_quote(kind, travel_date):
+def demo_quote(kind, travel_date, route=None):
+    effective = route or DEFAULT_ROUTE
     modifier = travel_date.day % 11 * 10
     if kind == 'flight':
-        quote = {'total': str(585 + modifier), 'base': str(505 + modifier), 'airport_fee': '50', 'fuel_fee': '30',
-                 'service': 'MU 0000', 'seat': '经济舱', 'departure': '08:10', 'arrival': '11:25',
-                 'from_station': '昆明长水', 'to_station': '北京大兴', 'url': None}
+        from_code = (effective.get('from_airports') or [effective['from_code']])[0]
+        to_code = (effective.get('to_airports') or [effective['to_code']])[-1]
+        from_station = '昆明长水' if effective['from_code'] == 'KMG' else airport_label(from_code, effective['from_name'])
+        to_station = '北京大兴' if effective['to_code'] == 'BJS' else airport_label(to_code, effective['to_name'])
+        total = 585 + modifier
+        quote = {
+            'total': str(total), 'base': str(505 + modifier), 'airport_fee': '50', 'fuel_fee': '30',
+            'service': 'MU 0000', 'seat': '经济舱', 'departure': '08:10', 'arrival': '11:25',
+            'from_station': from_station, 'to_station': to_station, 'url': None,
+        }
+        return {
+            'status': 'ok',
+            'source': '演示数据',
+            'message': '',
+            'quote': quote,
+            'comparisons': [
+                {
+                    'channel': 'ctrip', 'channel_name': '携程', 'price': str(515 + modifier),
+                    'bare_price': str(515 + modifier), 'tax_included': False, 'estimated_tax': False,
+                    'service': 'MU 5701', 'departure': '08:10', 'arrival': '11:25',
+                    'from_station': from_station, 'to_station': to_station, 'seat': '经济舱',
+                    'url': ctrip_search_url(effective, travel_date.isoformat()),
+                },
+                {
+                    'channel': 'qunar', 'channel_name': '去哪儿', 'price': str(505 + modifier),
+                    'bare_price': str(505 + modifier), 'tax_included': False, 'estimated_tax': False,
+                    'service': 'CA 1402', 'departure': '10:05', 'arrival': '13:20',
+                    'from_station': from_station, 'to_station': to_station, 'seat': '经济舱',
+                    'url': 'https://flight.qunar.com/',
+                },
+                {
+                    'channel': 'apish', 'channel_name': 'Trip.com（演示）', 'price': str(total),
+                    'bare_price': str(505 + modifier), 'tax_included': True, 'estimated_tax': False,
+                    'service': 'MU 0000', 'departure': '08:10', 'arrival': '11:25',
+                    'from_station': from_station, 'to_station': to_station, 'seat': '经济舱',
+                    'url': ctrip_search_url(effective, travel_date.isoformat()),
+                },
+            ],
+        }
     else:
+        from_rail = '昆明南' if effective['from_code'] == 'KMG' else f"{effective['from_name']}南"
+        to_rail = '北京西' if effective['to_code'] == 'BJS' else f"{effective['to_name']}"
         quote = {'total': '870.00', 'base': None, 'airport_fee': None, 'fuel_fee': None, 'service': 'D940',
-                 'seat': '动卧', 'departure': '18:58', 'arrival': '09:56', 'from_station': '昆明南',
-                 'to_station': '北京西', 'url': None, 'arrival_day_offset': 1}
-    return {'status': 'ok', 'source': '演示数据', 'message': '', 'quote': quote}
+                 'seat': '动卧', 'departure': '18:58', 'arrival': '09:56', 'from_station': from_rail,
+                 'to_station': to_rail, 'url': None, 'arrival_day_offset': 1}
+        return {'status': 'ok', 'source': '演示数据', 'message': '', 'quote': quote}
 
 
 class Worker:
     def __init__(self, db: Database, schedule: time, demo=False):
         self.db = db
-        self.schedule = schedule
+        self.default_schedule = schedule
+        self.schedule = parse_clock(load_schedule_settings(db, schedule)['check_at'])
         self.demo = demo
         self.halt = Event()
         self.check_wake = Event()
         self.push_wake = Event()
         self.last_scheduled = None
-        self.calendar = TicketMonitorCalendar(lambda: load_source_keys(self.db))
+        self.calendar = TicketMonitorCalendar(
+            lambda: load_source_keys(self.db),
+            route_loader=lambda: load_route_settings(self.db),
+        )
         self.providers = {
-            'flight': lambda day: lookup_flight(day, keys=load_source_keys(self.db)),
-            'rail': lambda day: lookup_rail(day, keys=load_source_keys(self.db)),
+            'flight': lambda day: lookup_flight(
+                day, keys=load_source_keys(self.db), route=load_route_settings(self.db)
+            ),
+            'rail': lambda day: lookup_rail(
+                day, keys=load_source_keys(self.db), route=load_route_settings(self.db)
+            ),
         }
 
     def start(self):
@@ -141,7 +218,9 @@ class Worker:
         dt = shanghai_now()
         today = dt.date().isoformat()
         now = int(dt.timestamp())
-        if self.last_scheduled != today and dt.time() >= self.schedule:
+        sched = load_schedule_settings(self.db, self.default_schedule)
+        self.schedule = parse_clock(sched['check_at'])
+        if sched['daily_enabled'] and self.last_scheduled != today and dt.time() >= self.schedule:
             _, outcome = self.db.enqueue_run('daily', today, now)
             if outcome != 'no_dates':
                 self.last_scheduled = today
@@ -152,10 +231,18 @@ class Worker:
         list(pool.map(self._query_item, due))
         for run in self.db.ready_runs():
             report = None
-            if run['trigger'] == 'daily':
+            should_notify = run['trigger'] == 'daily' or (run['trigger'] == 'manual' and sched['notify_on_manual'])
+            if should_notify:
                 rows = self.db.run_results(run['id'])
                 if rows:
-                    report = daily_report(run['schedule_date'], rows, self.demo)
+                    route = load_route_settings(self.db)
+                    report = daily_report(
+                        run['schedule_date'] or today,
+                        rows,
+                        self.demo,
+                        route=route,
+                        manual=(run['trigger'] == 'manual'),
+                    )
             self.db.finish_run(run['id'], int(timestamp()), report)
             if report:
                 self.push_wake.set()
@@ -165,7 +252,10 @@ class Worker:
         day = date.fromisoformat(item['travel_date'])
         kind = item['kind']
         try:
-            result = demo_quote(kind, day) if self.demo else self.providers[kind](day)
+            if self.demo:
+                result = demo_quote(kind, day, route=load_route_settings(self.db))
+            else:
+                result = self.providers[kind](day)
             validate_result(result)
             if kind == 'flight' and not self.demo and result['status'] != 'ok' and 'reference' not in result:
                 reference = self.calendar.lookup(day, today=shanghai_now().date())
@@ -195,7 +285,8 @@ class Worker:
         event_id = notice['id']
         target = notice['target_channel']
         settings = load_settings(self.db)
-        if (not target and not configured_channels(settings)) or (self.demo and notice['title'] != TEST_TITLE):
+        is_test_notice = notice['title'] == TEST_TITLE or notice['title'].endswith('· 测试推送')
+        if (not target and not configured_channels(settings)) or (self.demo and not is_test_notice):
             self.db.update_notification(event_id, 'local', int(timestamp()))
             return True
         try:

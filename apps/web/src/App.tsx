@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { FarewatchClient, type AuthStatus } from '@farewatch/shared';
+import { FarewatchClient, type AuthStatus, type RouteSettings } from '@farewatch/shared';
 import { AuthSettingsDialog } from './components/AuthSettingsDialog';
 import { NotifySettingsDialog } from './components/NotifySettingsDialog';
+import { RouteSettingsDialog } from './components/RouteSettingsDialog';
 import { ServerSettingsDialog } from './components/ServerSettingsDialog';
 import { SourceSettingsDialog } from './components/SourceSettingsDialog';
 import { UpdateDialog } from './components/UpdateDialog';
@@ -31,10 +32,13 @@ export function App() {
 
   const [sourceOpen, setSourceOpen] = useState(false);
   const [notifyOpen, setNotifyOpen] = useState(false);
+  const [routeOpen, setRouteOpen] = useState(false);
   const [authOpen, setAuthOpen] = useState(false);
   const [serverOpen, setServerOpen] = useState(false);
   const [updateOpen, setUpdateOpen] = useState(false);
   const [refreshTick, setRefreshTick] = useState(0);
+  const [activeRoute, setActiveRoute] = useState<RouteSettings | undefined>(undefined);
+  const [nextWatchDate, setNextWatchDate] = useState<string | undefined>(undefined);
 
   const baseUrlRef = useRef(baseUrl);
   const tokenRef = useRef(token);
@@ -210,10 +214,15 @@ export function App() {
           updateState={updateState}
           onOpenSources={() => setSourceOpen(true)}
           onOpenNotify={() => setNotifyOpen(true)}
+          onOpenRoute={() => setRouteOpen(true)}
           onOpenAuth={() => setAuthOpen(true)}
           onOpenServer={() => setServerOpen(true)}
           onOpenUpdate={() => setUpdateOpen(true)}
           onLogout={handleLogout}
+          onStateSync={(route, nextDate) => {
+            setActiveRoute(route);
+            setNextWatchDate(nextDate);
+          }}
           refreshTick={refreshTick}
         />
       )}
@@ -222,7 +231,15 @@ export function App() {
         open={sourceOpen}
         demo={Boolean(authStatus?.demo)}
         client={client}
+        route={activeRoute}
+        nextWatchDate={nextWatchDate}
         onClose={() => setSourceOpen(false)}
+      />
+      <RouteSettingsDialog
+        open={routeOpen}
+        client={client}
+        onClose={() => setRouteOpen(false)}
+        onSaved={() => setRefreshTick((t) => t + 1)}
       />
       <NotifySettingsDialog
         open={notifyOpen}

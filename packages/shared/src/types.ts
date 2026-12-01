@@ -20,6 +20,78 @@ export interface Quote {
   arrival_day_offset?: number | null;
 }
 
+export type OtaPlatformId = 'ctrip' | 'fliggy' | 'ly' | 'qunar';
+export type OtaLoginState = 'unknown' | 'not_logged_in' | 'logged_in' | 'needs_login' | 'verification_required';
+
+export interface OtaPlatformStatus {
+  id: OtaPlatformId;
+  name: string;
+  description: string;
+  enabled: boolean;
+  loginState: OtaLoginState;
+  scraping: boolean;
+  lastScrapeAt: number | null;
+  lastOfferCount: number;
+  lastError: string | null;
+}
+
+export interface OtaManagerState {
+  platforms: OtaPlatformStatus[];
+  showScraperWindow: boolean;
+  callbackUrl: string | null;
+}
+
+export interface CityOption {
+  code: string;
+  name: string;
+  airports: string[];
+  airport_names: Record<string, string>;
+  rail_code: string;
+  ctrip_code: string;
+}
+
+export interface RouteSettings {
+  from_code: string;
+  from_name: string;
+  from_airports: string[];
+  from_rail_code: string;
+  from_ctrip_code: string;
+  to_code: string;
+  to_name: string;
+  to_airports: string[];
+  to_rail_code: string;
+  to_ctrip_code: string;
+}
+
+export interface RouteResponse {
+  route: RouteSettings;
+  cities: CityOption[];
+  cleared_cache?: boolean;
+}
+
+export interface ScheduleSettings {
+  check_at: string;
+  daily_enabled: boolean;
+  notify_on_manual: boolean;
+  origin?: 'saved' | 'default';
+}
+
+export interface FlightComparison {
+  channel: string;
+  channel_name: string;
+  price: string;
+  bare_price?: string | null;
+  tax_included: boolean;
+  estimated_tax?: boolean;
+  service: string;
+  departure: string;
+  arrival: string;
+  from_station: string;
+  to_station: string;
+  seat: string;
+  url: string;
+}
+
 export interface FareReference {
   price: string;
   source: string;
@@ -45,6 +117,7 @@ export interface QuoteResult {
   checked_at: number;
   stale?: StaleQuote;
   reference?: FareReference;
+  comparisons?: FlightComparison[];
 }
 
 export interface DateRow {
@@ -84,6 +157,8 @@ export interface AppState {
   notifications: NotificationRecord[];
   today: string;
   schedule: string;
+  schedule_settings?: ScheduleSettings;
+  route?: RouteSettings;
   channels: string[];
   links: {
     flight: string;

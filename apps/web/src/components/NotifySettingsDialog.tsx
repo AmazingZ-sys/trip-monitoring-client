@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowUp } from 'lucide-react';
+import { ArrowDown, ArrowUp, Clock } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import {
   CHANNEL_LABELS,
@@ -8,6 +8,7 @@ import {
   type NotifyChannelId,
   type NotifyDraft,
   type NotifySettings,
+  type ScheduleSettings,
 } from '@farewatch/shared';
 import { Modal } from './Modal';
 
@@ -18,9 +19,16 @@ interface NotifySettingsDialogProps {
   onSaved: () => void;
 }
 
+const TIME_PRESETS = ['07:30', '08:00', '09:00', '12:00', '18:00', '21:00'];
+
 export function NotifySettingsDialog({ open, client, onClose, onSaved }: NotifySettingsDialogProps) {
   const [saved, setSaved] = useState<NotifySettings | null>(null);
   const [draft, setDraft] = useState<NotifyDraft | null>(null);
+  const [savedSchedule, setSavedSchedule] = useState<ScheduleSettings | null>(null);
+  const [checkAt, setCheckAt] = useState('08:00');
+  const [dailyEnabled, setDailyEnabled] = useState(true);
+  const [notifyOnManual, setNotifyOnManual] = useState(false);
+
   const [activeChannel, setActiveChannel] = useState<NotifyChannelId>('feishu');
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -40,16 +48,23 @@ export function NotifySettingsDialog({ open, client, onClose, onSaved }: NotifyS
     }
   }
 
+  function hydrateSchedule(sched: ScheduleSettings) {
+    setSavedSchedule(sched);
+    setCheckAt(sched.check_at);
+    setDailyEnabled(sched.daily_enabled);
+    setNotifyOnManual(sched.notify_on_manual);
+  }
+
   useEffect(() => {
     if (!open) return;
     let active = true;
     setLoading(true);
-    setFeedback({ text: '正在读取推送配置…', error: false });
-    client
-      .getNotifySettings()
-      .then((res) => {
+    setFeedback({ text: '正在读取推送与定时配置…', error: false });
+    Promise.all([client.getNotifySettings(), client.getScheduleSettings()])
+      .then(([notifyRes, schedRes]) => {
         if (!active) return;
-        hydrate(res);
+        hydrate(notifyRes);
+        hydrateSchedule(schedRes);
         setFeedback({ text: '', error: false });
       })
       .catch((err) => {
@@ -64,7 +79,7 @@ export function NotifySettingsDialog({ open, client, onClose, onSaved }: NotifyS
     };
   }, [open, client]);
 
-  const hasChanges =
+  const hasChannelChanges =
     Boolean(saved && draft) &&
     (draft!.order.some((ch, idx) => ch !== saved!.order[idx]) ||
       draft!.order.some(
@@ -72,6 +87,14 @@ export function NotifySettingsDialog({ open, client, onClose, onSaved }: NotifyS
           draft!.channels[ch].enabled !== saved!.channels[ch].enabled ||
           Object.keys(draft!.channels[ch].fields).length > 0,
       ));
+
+  const hasScheduleChanges =
+    Boolean(savedSchedule) &&
+    (checkAt !== savedSchedule!.check_at ||
+      dailyEnabled !== savedSchedule!.daily_enabled ||
+      notifyOnManual !== savedSchedule!.notify_on_manual);
+
+  const hasChanges = hasChannelChanges || hasScheduleChanges;
 
   function moveChannel(direction: -1 | 1) {
     if (!draft) return;
@@ -90,9 +113,19 @@ export function NotifySettingsDialog({ open, client, onClose, onSaved }: NotifyS
     setSaving(true);
     setFeedback({ text: '', error: false });
     try {
-      const updated = await client.updateNotifySettings(draft);
-      hydrate(updated);
-      setFeedback({ text: '推送设置已保存', error: false });
+      if (hasChannelChanges) {
+        const updated = await client.updateNotifySettings(draft);
+        hydrate(updated);
+      }
+      if (hasScheduleChanges) {
+        const updatedSched = await client.updateScheduleSettings({
+          check_at: checkAt,
+          daily_enabled: dailyEnabled,
+          notify_on_manual: notifyOnManual,
+        });
+        hydrateSchedule(updatedSched);
+      }
+      setFeedback({ text: '定时与推送设置已保存', error: false });
       onSaved();
     } catch (err) {
       setFeedback({ text: err instanceof Error ? err.message : '保存失败', error: true });
@@ -121,11 +154,81 @@ export function NotifySettingsDialog({ open, client, onClose, onSaved }: NotifyS
   return (
     <Modal open={open} title="推送设置" onClose={onClose} disableClose={saving} maxWidthClass="max-w-3xl">
       <form onSubmit={handleSave} className="flex flex-col flex-1 overflow-hidden">
-        <div className="flex-1 overflow-y-auto p-5">
+        <div className="flex-1 overflow-y-auto p-5 space-y-5">
           {loading || !draft || !saved ? (
-            <div className="py-10 text-center text-sm text-slate-500">正在读取渠道配置…</div>
+            <div className="py-10 text-center text-sm text-slate-500">正在读取渠道与定时配置…</div>
           ) : (
-            <div className="grid grid-cols-1 md:grid-cols-12 gap-5">
+            <>
+              <section className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-3">
+                <div className="flex items-center justify-between gap-3 flex-wrap">
+                  <div className="flex items-center gap-2">
+                    <Clock className="w-4 h-4 text-slate-700" />
+                    <div>
+                      <h3 className="text-sm font-semibold text-slate-900">定时查询与通知时间（北京时间 UTC+8）</h3>
+                      <p className="text-xs text-slate-500">每天到达设定时间后自动比价并推送多平台比价日报</p>
+                    </div>
+                  </div>
+                  <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={dailyEnabled}
+                      disabled={saving}
+                      onChange={(e) => setDailyEnabled(e.target.checked)}
+                      className="h-4 w-4 accent-slate-900"
+                    />
+                    <span>启用每日定时通知</span>
+                  </label>
+                </div>
+
+                <div className="flex flex-col sm:flex-row sm:items-center gap-3 pt-1">
+                  <div className="flex items-center gap-2">
+                    <label htmlFor="schedule-time" className="text-xs font-medium text-slate-700">
+                      每天推送时间
+                    </label>
+                    <input
+                      id="schedule-time"
+                      type="time"
+                      value={checkAt}
+                      disabled={!dailyEnabled || saving}
+                      onChange={(e) => setCheckAt(e.target.value)}
+                      className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-sm font-mono text-slate-900 focus:border-sky-500 focus:outline-none disabled:bg-slate-100"
+                    />
+                  </div>
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    {TIME_PRESETS.map((preset) => (
+                      <button
+                        key={preset}
+                        type="button"
+                        disabled={!dailyEnabled || saving}
+                        onClick={() => setCheckAt(preset)}
+                        className={`rounded-full border px-2.5 py-0.5 text-xs font-mono transition disabled:opacity-40 ${
+                          checkAt === preset
+                            ? 'border-slate-900 bg-slate-900 text-white'
+                            : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-100'
+                        }`}
+                      >
+                        {preset}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <label className="flex items-center justify-between rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs cursor-pointer">
+                  <div>
+                    <span className="font-medium text-slate-800">手动点击「立即查询」完成后也发送通知</span>
+                    <p className="text-[11px] text-slate-500">开启后每次手动触发查询完成也会把多平台比价结果推送到已启用渠道</p>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={notifyOnManual}
+                    disabled={saving}
+                    onChange={(e) => setNotifyOnManual(e.target.checked)}
+                    className="h-4 w-4 accent-slate-900"
+                  />
+                </label>
+              </section>
+
+              <div className="grid grid-cols-1 md:grid-cols-12 gap-5">
               <div className="md:col-span-4 space-y-2.5">
                 <div>
                   <h3 className="text-sm font-semibold text-slate-900">渠道顺序</h3>
@@ -320,6 +423,7 @@ export function NotifySettingsDialog({ open, client, onClose, onSaved }: NotifyS
                 </div>
               </div>
             </div>
+            </>
           )}
         </div>
 

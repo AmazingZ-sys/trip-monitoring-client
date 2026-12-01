@@ -1,4 +1,4 @@
-"""Tax-inclusive quotes for one adult in economy, Kunming to Beijing."""
+"""Tax-inclusive quotes for one adult in economy across configurable city routes."""
 
 import json
 import re
@@ -11,14 +11,15 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
+from ..routes import AIRPORT_NAMES, DEFAULT_ROUTE, airport_label, ctrip_search_url, google_flights_url
 from ..source_settings import environment_keys, environment_ticket_monitor_settings
-from .ticket_monitor import TicketMonitorError, lookup_ticket_monitor
+from .ticket_monitor import TicketMonitorError, lookup_ticket_monitor_detailed
 
 
 SERPAPI_URL = "https://serpapi.com/search.json"
 DAOYOU_URL = "https://daoyouapi.com/api/zair/index"
 APISH_URL = "https://api.api.sh/tripcom/v1/flights"
-AIRPORTS = {"KMG": "昆明长水", "PEK": "北京首都", "PKX": "北京大兴"}
+AIRPORTS = AIRPORT_NAMES
 DESTINATIONS = ("PEK", "PKX")
 HTTP_TIMEOUT = 15
 APISH_TIMEOUT = 30
@@ -42,8 +43,30 @@ class _NoRedirects(HTTPRedirectHandler):
         return None
 
 
-def lookup_flight(travel_date: date, *, keys=None) -> dict:
-    """Compare configured sources and return the lowest verifiable CNY total."""
+def _build_comparisons(api_comparisons: list[dict], tm_comparisons: list[dict]) -> list[dict]:
+    """Deduplicate per-platform offers, keeping the lowest price per channel."""
+    best_by_channel: dict[str, dict] = {}
+    for entry in [*api_comparisons, *tm_comparisons]:
+        key = str(entry.get("channel") or entry.get("channel_name") or "").strip().lower()
+        if not key:
+            continue
+        current = best_by_channel.get(key)
+        entry_price = Decimal(entry["price"])
+        if current is None:
+            best_by_channel[key] = entry
+            continue
+        cur_price = Decimal(current["price"])
+        if (entry_price, not entry.get("tax_included")) < (cur_price, not current.get("tax_included")):
+            best_by_channel[key] = entry
+    return sorted(
+        best_by_channel.values(),
+        key=lambda item: (Decimal(item["price"]), not item.get("tax_included"), item.get("channel_name", "")),
+    )
+
+
+def lookup_flight(travel_date: date, *, keys=None, route=None) -> dict:
+    """Compare configured sources and return the lowest verifiable CNY total plus comparisons."""
+    effective_route = route or DEFAULT_ROUTE
     providers = []
     if keys is None:
         tm = environment_ticket_monitor_settings()
@@ -60,34 +83,60 @@ def lookup_flight(travel_date: date, *, keys=None) -> dict:
     apish_key = keys.get("apish")
     tm_url = keys.get("ticket_monitor_url")
     if apish_key:
-        providers.append(("Trip.com（API.SH）", _apish_quotes, (apish_key, travel_date)))
+        providers.append(("apish", "Trip.com（API.SH）", _apish_quotes, (apish_key, travel_date, effective_route)))
     if serpapi_key:
-        providers.append(("Google Flights（SerpApi）", _serpapi_quotes, (serpapi_key, travel_date)))
+        providers.append(("serpapi", "Google Flights（SerpApi）", _serpapi_quotes, (serpapi_key, travel_date, effective_route)))
     if daoyou_key:
-        for destination in DESTINATIONS:
-            providers.append((
-                f"道友 API · 国航 · {AIRPORTS[destination]}",
-                _daoyou_quotes,
-                (daoyou_key, travel_date, destination),
-            ))
+        for origin in effective_route.get("from_airports") or [effective_route["from_code"]]:
+            for destination in effective_route.get("to_airports") or [effective_route["to_code"]]:
+                dest_label = AIRPORT_NAMES.get(destination, destination)
+                providers.append((
+                    "daoyou",
+                    f"道友 API · 国航 · {dest_label}",
+                    _daoyou_quotes,
+                    (daoyou_key, travel_date, origin, destination, effective_route),
+                ))
     if not providers and not tm_url:
         return _result("unconfigured", "", "请在「数据源设置」中配置至少一个机票数据源。")
 
     offers = []
+    api_comparisons = []
     issues = []
     tm_reference = None
-    for name, search, arguments in providers:
+    tm_comparisons = []
+    for channel_key, name, search, arguments in providers:
         try:
-            offers.extend((quote, name) for quote in search(*arguments))
+            channel_quotes = search(*arguments)
+            for quote in channel_quotes:
+                offers.append((quote, name))
+                api_comparisons.append({
+                    "channel": channel_key,
+                    "channel_name": name.split(" · ")[0],
+                    "price": quote["total"],
+                    "bare_price": quote.get("base"),
+                    "tax_included": True,
+                    "estimated_tax": False,
+                    "service": quote["service"],
+                    "departure": quote["departure"],
+                    "arrival": quote["arrival"],
+                    "from_station": quote["from_station"],
+                    "to_station": quote["to_station"],
+                    "seat": quote["seat"],
+                    "url": quote["url"],
+                })
         except FlightSourceError as exc:
             issues.append(f"{name}：{exc}")
 
     if tm_url:
         try:
-            tm_offers, tm_reference = lookup_ticket_monitor(travel_date, keys=keys)
+            tm_offers, tm_reference, tm_comparisons = lookup_ticket_monitor_detailed(
+                travel_date, keys=keys, route=effective_route
+            )
             offers.extend(tm_offers)
         except TicketMonitorError as exc:
             issues.append(f"ticket-monitoring：{exc}")
+
+    comparisons = _build_comparisons(api_comparisons, tm_comparisons)
 
     if offers:
         quote, source = min(
@@ -104,23 +153,31 @@ def lookup_flight(travel_date: date, *, keys=None) -> dict:
             message += "总价另含其他税费。"
         if issues:
             message += "部分来源查询失败：" + "；".join(issues) + "。"
-        return _result("ok", source, message, quote, reference=tm_reference)
+        return _result("ok", source, message, quote, reference=tm_reference, comparisons=comparisons)
 
-    names_list = [name for name, _, _ in providers]
+    names_list = [name for _, name, _, _ in providers]
     if tm_url:
         names_list.append("ticket-monitoring")
     names = " / ".join(names_list)
     if issues:
-        return _result("error", names, "；".join(issues) + "。", reference=tm_reference)
+        return _result("error", names, "；".join(issues) + "。", reference=tm_reference, comparisons=comparisons)
     if tm_reference:
-        return _result("empty", names, "仅获取到不含机建燃油的 OTA 参考裸价。", reference=tm_reference)
-    return _result("empty", names, "当前来源未查到符合条件的可报价航班。")
+        return _result(
+            "empty",
+            names,
+            "仅获取到不含机建燃油的 OTA 参考裸价。",
+            reference=tm_reference,
+            comparisons=comparisons,
+        )
+    return _result("empty", names, "当前来源未查到符合条件的可报价航班。", comparisons=comparisons)
 
 
-def _result(status, source, message, quote=None, *, reference=None):
+def _result(status, source, message, quote=None, *, reference=None, comparisons=None):
     payload = {"status": status, "source": source, "message": message, "quote": quote}
     if reference is not None:
         payload["reference"] = reference
+    if comparisons:
+        payload["comparisons"] = comparisons
     return payload
 
 
@@ -149,12 +206,17 @@ def _get_json(endpoint, params, *, headers=None, timeout=HTTP_TIMEOUT):
     return payload
 
 
-def _apish_quotes(api_key, travel_date):
+def _apish_quotes(api_key, travel_date, route=None):
+    effective = route or DEFAULT_ROUTE
+    from_code = effective["from_code"]
+    to_code = effective["to_code"]
+    allowed_from = {from_code, *(effective.get("from_airports") or [])}
+    allowed_to = {to_code, *(effective.get("to_airports") or [])}
     day = travel_date.isoformat()
     try:
         payload = _get_json(
             APISH_URL,
-            {"from": "KMG", "to": "BJS", "date": day, "adults": 1, "currency": "CNY",
+            {"from": from_code, "to": to_code, "date": day, "adults": 1, "currency": "CNY",
              "sort": "cheapest", "limit": 200, "fresh": 1, "raw": 0},
             headers={"x-api-key": api_key},
             timeout=APISH_TIMEOUT,
@@ -176,8 +238,9 @@ def _apish_quotes(api_key, travel_date):
     unexpected_offer = False
     for entry in map(_mapping, flights):
         start, end = _text(entry.get("departure")), _text(entry.get("arrival"))
-        to_code = entry.get("to")
-        if (entry.get("from") != "KMG" or to_code not in DESTINATIONS
+        entry_from = entry.get("from")
+        entry_to = entry.get("to")
+        if (entry_from not in allowed_from or entry_to not in allowed_to
                 or start[:10] != day or entry.get("currency") != "CNY"):
             unexpected_offer = True
             continue
@@ -201,19 +264,25 @@ def _apish_quotes(api_key, travel_date):
         quotes.append(_quote(
             total, total - taxes if taxes is not None else None, None, None,
             " / ".join(services) or "航班", _clock(start), _clock(end, day),
-            "KMG", to_code, _ctrip_link(day),
+            entry_from, entry_to, ctrip_search_url(effective, day), route=effective,
         ))
     if not quotes and unexpected_offer:
         raise FlightSourceError("未取得该日期及航线的可核验总价")
     return quotes
 
 
-def _serpapi_quotes(api_key, travel_date):
+def _serpapi_quotes(api_key, travel_date, route=None):
+    effective = route or DEFAULT_ROUTE
+    from_airports = effective.get("from_airports") or [effective["from_code"]]
+    to_airports = effective.get("to_airports") or [effective["to_code"]]
+    allowed_from = {effective["from_code"], *from_airports}
+    allowed_to = {effective["to_code"], *to_airports}
+
     payload = _get_json(SERPAPI_URL, {
         "api_key": api_key,
         "engine": "google_flights",
-        "departure_id": "KMG",
-        "arrival_id": ",".join(DESTINATIONS),
+        "departure_id": ",".join(from_airports),
+        "arrival_id": ",".join(to_airports),
         "outbound_date": travel_date.isoformat(),
         "adults": 1,
         "type": 2,
@@ -257,21 +326,22 @@ def _serpapi_quotes(api_key, travel_date):
         arrival = _mapping(segments[-1].get("arrival_airport"))
         from_code, to_code = departure.get("id"), arrival.get("id")
         start, end = _text(departure.get("time")), _text(arrival.get("time"))
-        if from_code != "KMG" or to_code not in DESTINATIONS or start[:10] != day:
+        if from_code not in allowed_from or to_code not in allowed_to or start[:10] != day:
             continue
         service = " / ".join(_service(segment.get("flight_number"), segment.get("airline")) for segment in segments)
         quotes.append(_quote(
             total, None, None, None, service, _clock(start), _clock(end, day),
-            from_code, to_code, _search_link(day),
+            from_code, to_code, google_flights_url(effective, day), route=effective,
         ))
     if entries and not quotes:
         raise FlightSourceError("未取得该日期及航线的可核验总价")
     return quotes
 
 
-def _daoyou_quotes(api_key, travel_date, destination):
+def _daoyou_quotes(api_key, travel_date, origin, destination, route=None):
     global _daoyou_last_start
 
+    effective = route or DEFAULT_ROUTE
     day = travel_date.isoformat()
     with _daoyou_lock:
         wait = _daoyou_last_start + DAOYOU_INTERVAL - monotonic()
@@ -279,7 +349,7 @@ def _daoyou_quotes(api_key, travel_date, destination):
             sleep(wait)
         _daoyou_last_start = monotonic()
         payload = _get_json(DAOYOU_URL, {
-            "key": api_key, "dep": "KMG", "arrival": destination,
+            "key": api_key, "dep": origin, "arrival": destination,
             "date": day, "adult": 1, "child": 0, "baby": 0,
         })
 
@@ -300,7 +370,7 @@ def _daoyou_quotes(api_key, travel_date, destination):
     for flight in map(_mapping, flights):
         departure = _mapping(flight.get("origin"))
         arrival = _mapping(flight.get("destination"))
-        if departure.get("code") != "KMG" or arrival.get("code") != destination:
+        if departure.get("code") != origin or arrival.get("code") != destination:
             wrong_route = True
             continue
         fares = flight.get("fares")
@@ -324,7 +394,7 @@ def _daoyou_quotes(api_key, travel_date, destination):
                 total, base, airport_fee, fuel_fee,
                 _service(flight.get("flight_no"), "中国国际航空"),
                 _clock(departure.get("time")), _clock(arrival.get("time"), day),
-                "KMG", destination, _ctrip_link(day), other_fees=other_fees,
+                origin, destination, ctrip_search_url(effective, day), other_fees=other_fees, route=effective,
             ))
     if not quotes and (incomplete_quote or wrong_route):
         raise FlightSourceError("未取得该日期及航线的可核验总价")
@@ -360,7 +430,8 @@ def _money(value):
 
 
 def _quote(total, base, airport_fee, fuel_fee, service, departure, arrival, from_code, to_code, url,
-           *, other_fees=None):
+           *, other_fees=None, route=None):
+    effective = route or DEFAULT_ROUTE
     return {
         "total": format(total, ".2f"),
         "base": format(base, ".2f") if base is not None else None,
@@ -370,20 +441,19 @@ def _quote(total, base, airport_fee, fuel_fee, service, departure, arrival, from
         "service": service,
         "departure": departure,
         "arrival": arrival,
-        "from_station": f"{AIRPORTS[from_code]} ({from_code})",
-        "to_station": f"{AIRPORTS[to_code]} ({to_code})",
+        "from_station": airport_label(from_code, effective.get("from_name", "")),
+        "to_station": airport_label(to_code, effective.get("to_name", "")),
         "seat": "经济舱",
         "url": url,
     }
 
 
 def _ctrip_link(day):
-    return "https://flights.ctrip.com/online/list/oneway-kmg-bjs?" + urlencode({"depdate": day, "adult": 1})
+    return ctrip_search_url(DEFAULT_ROUTE, day)
 
 
 def _search_link(day):
-    query = f"昆明到北京 {day} 机票 单程"
-    return "https://www.google.com/travel/flights?" + urlencode({"q": query, "curr": "CNY", "hl": "zh-CN"})
+    return google_flights_url(DEFAULT_ROUTE, day)
 
 
 def _clock(value, departure_day=""):

@@ -7,6 +7,9 @@ import type {
   NotifyChannelId,
   NotifyDraft,
   NotifySettings,
+  RouteResponse,
+  RouteSettings,
+  ScheduleSettings,
   SourceId,
   SourceSettingsResponse,
   TicketMonitorSettings,
@@ -159,5 +162,24 @@ export class FarewatchClient {
     fuel_fee?: string;
   }): Promise<TicketMonitorSettings> {
     return this.request<TicketMonitorSettings>('/api/ticket-monitor/settings', 'PUT', payload);
+  }
+
+  getRouteSettings(): Promise<RouteResponse> {
+    return this.request<RouteResponse>('/api/route');
+  }
+
+  updateRouteSettings(payload: Partial<RouteSettings> & { from_code: string; to_code: string }): Promise<{
+    route: RouteSettings;
+    cleared_cache: boolean;
+  }> {
+    return this.request<{ route: RouteSettings; cleared_cache: boolean }>('/api/route', 'PUT', payload);
+  }
+
+  getScheduleSettings(): Promise<ScheduleSettings> {
+    return this.request<ScheduleSettings>('/api/schedule');
+  }
+
+  updateScheduleSettings(payload: Partial<ScheduleSettings>): Promise<ScheduleSettings> {
+    return this.request<ScheduleSettings>('/api/schedule', 'PUT', payload);
   }
 }

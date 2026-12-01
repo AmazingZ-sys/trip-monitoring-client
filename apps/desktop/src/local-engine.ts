@@ -82,6 +82,7 @@ export class LocalEngineManager {
     private readonly isPackaged: boolean,
     private readonly userDataDir: string,
     private readonly repoRoot: string,
+    private readonly getOtaCallback?: () => { url: string; token: string } | null,
   ) {}
 
   getStatus(): EngineStatus {
@@ -113,6 +114,7 @@ export class LocalEngineManager {
     if (fs.existsSync(bridgeScript)) {
       try {
         const scraperPort = await findFreePort();
+        const otaCallback = this.getOtaCallback?.() || null;
         this.scraperProc = spawn(pythonBin, [bridgeScript], {
           cwd: scraperRoot,
           env: {
@@ -123,6 +125,13 @@ export class LocalEngineManager {
             SCRAPER_DB_PATH: scraperDbPath,
             USER_DATA_DIR: scraperUserData,
             BROWSER_CHANNEL: 'auto',
+            ...(otaCallback
+              ? {
+                  ELECTRON_SCRAPER_URL: otaCallback.url,
+                  ELECTRON_SCRAPER_TOKEN: otaCallback.token,
+                  SCRAPER_CACHE_TTL: '1800',
+                }
+              : {}),
           },
           stdio: ['ignore', 'pipe', 'pipe'],
         });

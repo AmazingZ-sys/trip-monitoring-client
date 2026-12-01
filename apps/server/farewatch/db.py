@@ -156,6 +156,35 @@ class Database:
             self._write_json_setting(conn, 'ticket_monitor', settings)
             return settings
 
+    def get_route_settings(self):
+        with self.connection() as conn:
+            return self._read_json_setting(conn, 'route')
+
+    def update_route_settings(self, route):
+        with self.connection() as conn:
+            conn.execute('BEGIN IMMEDIATE')
+            self._write_json_setting(conn, 'route', route)
+            return route
+
+    def clear_observations_for_route_change(self, now):
+        with self.connection() as conn:
+            conn.execute('BEGIN IMMEDIATE')
+            conn.execute('DELETE FROM observations')
+            conn.execute('UPDATE run_items SET done = 1 WHERE done = 0')
+            conn.execute('UPDATE runs SET completed_at = ? WHERE completed_at IS NULL', (now,))
+
+    def get_schedule_settings(self):
+        with self.connection() as conn:
+            return self._read_json_setting(conn, 'schedule')
+
+    def update_schedule_settings(self, changes):
+        with self.connection() as conn:
+            conn.execute('BEGIN IMMEDIATE')
+            settings = self._read_json_setting(conn, 'schedule') or {}
+            settings.update(changes)
+            self._write_json_setting(conn, 'schedule', settings)
+            return settings
+
     def delete_date(self, day):
         with self.connection() as conn:
             conn.execute('DELETE FROM watched_dates WHERE travel_date = ?', (day,))
@@ -258,14 +287,15 @@ class Database:
         conn.execute('''INSERT INTO notifications (id, title, body, created_at, next_at, target_channel)
                         VALUES (?, ?, ?, ?, ?, ?)''', (event_id, title, body, now, now, target_channel))
 
-    def enqueue_test(self, now, target_channel=None):
+    def enqueue_test(self, now, target_channel=None, title=None):
+        event_title = title or TEST_TITLE
         with self.connection() as conn:
             conn.execute('BEGIN IMMEDIATE')
             prior = conn.execute('''SELECT created_at FROM notifications WHERE title = ? AND target_channel IS ?
-                                    ORDER BY created_at DESC LIMIT 1''', (TEST_TITLE, target_channel)).fetchone()
+                                    ORDER BY created_at DESC LIMIT 1''', (event_title, target_channel)).fetchone()
             if prior and now - prior['created_at'] < 30:
                 return False
-            self._add_notification(conn, uuid4().hex, TEST_TITLE, '这是一条来自出行票价监控的测试通知。', now, target_channel)
+            self._add_notification(conn, uuid4().hex, event_title, '这是一条来自出行票价监控的测试通知。', now, target_channel)
             return True
 
     def due_notification(self, now):

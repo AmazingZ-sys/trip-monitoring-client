@@ -1,6 +1,6 @@
 {
   "name": "@farewatch/web",
-  "version": "0.1.0-beta.5",
+  "version": "0.1.0-beta.6",
   "private": true,
   "type": "module",
   "scripts": {
@@ -11,8 +11,10 @@
   },
   "dependencies": {
     "@farewatch/shared": "workspace:*",
+    "date-fns": "^4.4.0",
     "lucide-react": "^0.468.0",
     "react": "^18.3.1",
+    "react-day-picker": "^10.0.2",
     "react-dom": "^18.3.1"
   },
   "devDependencies": {

@@ -10,6 +10,7 @@ from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
+from ..routes import DEFAULT_ROUTE
 from ..source_settings import environment_keys
 
 
@@ -124,11 +125,12 @@ def _is_emu(service: object) -> bool:
     return isinstance(service, str) and re.fullmatch(r"[GDC][0-9]{1,5}", service) is not None
 
 
-def _railway_trains(travel_date: date):
+def _railway_trains(travel_date: date, route: dict | None = None):
+    effective = route or DEFAULT_ROUTE
     payload = _request_json(RAILWAY_PRICES, {
         "leftTicketDTO.train_date": travel_date.isoformat(),
-        "leftTicketDTO.from_station": "KMM",
-        "leftTicketDTO.to_station": "BJP",
+        "leftTicketDTO.from_station": effective.get("from_rail_code") or "KMM",
+        "leftTicketDTO.to_station": effective.get("to_rail_code") or "BJP",
         "leftTicketDTO.ticket_type": "1",
         "randCode": "",
     })
@@ -157,12 +159,13 @@ def _railway_trains(travel_date: date):
         yield details, seats
 
 
-def _juhe_trains(travel_date: date, key: str):
+def _juhe_trains(travel_date: date, key: str, route: dict | None = None):
+    effective = route or DEFAULT_ROUTE
     payload = _request_json(JUHE_QUERY, {
         "key": key,
         "search_type": "1",
-        "departure_station": "昆明",
-        "arrival_station": "北京",
+        "departure_station": effective.get("from_name") or "昆明",
+        "arrival_station": effective.get("to_name") or "北京",
         "date": travel_date.isoformat(),
         "enable_booking": "2",
     }, post=True)
@@ -220,8 +223,9 @@ def _best_fare(trains, travel_date: date, now: datetime) -> dict | None:
     }
 
 
-def lookup_rail(travel_date: date, *, keys=None) -> dict:
+def lookup_rail(travel_date: date, *, keys=None, route=None) -> dict:
     """Get the cheapest bookable sleeper, then the cheapest available EMU fare."""
+    effective = route or DEFAULT_ROUTE
     now = datetime.now(SHANGHAI)
     days = (travel_date - now.date()).days
     if days < 0:
@@ -232,12 +236,15 @@ def lookup_rail(travel_date: date, *, keys=None) -> dict:
 
     sources = []
     if os.environ.get("RAIL_12306_ENABLED", "true").strip().lower() not in {"false", "0", "no", "off"}:
-        sources.append(("铁路12306", _railway_trains(travel_date)))
+        if effective.get("from_rail_code") and effective.get("to_rail_code"):
+            sources.append(("铁路12306", _railway_trains(travel_date, effective)))
     keys = environment_keys() if keys is None else keys
     key = keys.get("rail_juhe")
     if key:
-        sources.append(("聚合数据", _juhe_trains(travel_date, key)))
+        sources.append(("聚合数据", _juhe_trains(travel_date, key, effective)))
     if not sources:
+        if os.environ.get("RAIL_12306_ENABLED", "true").strip().lower() not in {"false", "0", "no", "off"}:
+            return _result("empty", "铁路12306", "当前航线未配置 12306 站点代码，暂不查询动车")
         return _result("unconfigured", "铁路", "请启用铁路12306或配置聚合数据密钥")
 
     errors = []

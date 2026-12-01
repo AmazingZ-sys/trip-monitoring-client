@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 import bridge
 
@@ -56,6 +57,69 @@ class ScraperBridgeTests(unittest.TestCase):
                     bridge.os.environ.pop('SCRAPER_DB_PATH', None)
                 else:
                     bridge.os.environ['SCRAPER_DB_PATH'] = old_db
+
+    def test_post_offers_and_electron_scraper_fallback(self):
+        with TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / 'scraper.db'
+            scraped_mock = [
+                {
+                    'channel': 'fliggy',
+                    'channel_name': '飞猪',
+                    'price': '520.00',
+                    'tax_included': False,
+                    'flight_no': 'MU5101',
+                    'airline': '东方航空',
+                    'from_code': 'SHA',
+                    'to_code': 'PEK',
+                    'departure': '09:00',
+                    'arrival': '11:20',
+                    'url': 'https://sjipiao.fliggy.com/',
+                }
+            ]
+            with patch.dict(
+                bridge.os.environ,
+                {
+                    'SCRAPER_DB_PATH': str(db_path),
+                    'ELECTRON_SCRAPER_URL': 'http://127.0.0.1:49999',
+                    'ELECTRON_SCRAPER_TOKEN': 'tok',
+                },
+            ):
+                with patch.object(bridge, 'trigger_electron_scrape', return_value=scraped_mock) as trigger:
+                    code, flights_res = bridge.dispatch_request(
+                        'GET',
+                        '/api/flights?from=SHA&to=BJS&date=2027-02-01&from_name=上海&to_name=北京&from_airports=SHA,PVG&to_airports=PEK,PKX',
+                    )
+                self.assertEqual(code, 200)
+                trigger.assert_called_once()
+                self.assertEqual(len(flights_res['offers']), 1)
+                self.assertEqual(flights_res['offers'][0]['channel'], 'fliggy')
+
+                post_body = json.dumps({
+                    'from': 'SHA',
+                    'to': 'BJS',
+                    'date': '2027-02-01',
+                    'from_airports': ['SHA', 'PVG'],
+                    'to_airports': ['PEK', 'PKX'],
+                    'offers': [{
+                        'channel': 'qunar',
+                        'channel_name': '去哪儿',
+                        'price': '499.00',
+                        'tax_included': False,
+                        'flight_no': 'CA1502',
+                        'from_code': 'PVG',
+                        'to_code': 'PKX',
+                    }],
+                }).encode('utf-8')
+                code, post_res = bridge.dispatch_request('POST', '/api/offers', raw_body=post_body)
+                self.assertEqual(code, 200)
+                self.assertEqual(post_res['saved'], 1)
+
+                code, cached_res = bridge.dispatch_request(
+                    'GET',
+                    '/api/flights?from=SHA&to=BJS&date=2027-02-01&from_airports=SHA,PVG&to_airports=PEK,PKX',
+                )
+                self.assertEqual(code, 200)
+                self.assertEqual([o['channel'] for o in cached_res['offers']], ['qunar', 'fliggy'])
 
 
 if __name__ == '__main__':
