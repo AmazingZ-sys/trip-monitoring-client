@@ -1,0 +1,57 @@
+services:
+  server:
+    build:
+      context: ./apps/server
+      dockerfile: Dockerfile
+    init: true
+    restart: unless-stopped
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      APP_HOST: 0.0.0.0
+      APP_PORT: 8787
+      DATABASE_PATH: /data/farewatch.db
+    ports:
+      - "${BIND_IP:-127.0.0.1}:${HOST_PORT:-8787}:8787"
+    volumes:
+      - farewatch-data:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8787/healthz', timeout=3).close()"]
+      interval: 20s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  ticket-scraper:
+    profiles: ["scraper"]
+    build:
+      context: ./services/ticket-scraper
+      dockerfile: Dockerfile
+    init: true
+    restart: unless-stopped
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      SCRAPER_HOST: 0.0.0.0
+      SCRAPER_PORT: 8766
+      SCRAPER_DB_PATH: /data/scraper.db
+      USER_DATA_DIR: /app/user_data
+    volumes:
+      - scraper-data:/data
+      - scraper-userdata:/app/user_data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8766/healthz', timeout=3).close()"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+volumes:
+  farewatch-data:
+  scraper-data:
+  scraper-userdata:

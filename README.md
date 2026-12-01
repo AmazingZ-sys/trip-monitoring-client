@@ -1,57 +1,106 @@
-# 京昆票价监控
+# 京昆出行票价监控 (`trip-monitoring-client`)
 
-监控昆明到北京的单人单程票价。在后台添加一个或多个出发日期，系统每天按北京时间查询并发送一份日报，也可以点击「立即查询」。机票比较人民币含机建和燃油费的总价，动车优先显示可购动卧中最便宜的一张，缺可购动卧时使用其他可购动车席别。
+> 跨平台机票 & 12306 动车票价监控 Monorepo：支持 **Vercel Web 前端**、**Electron 桌面客户端（Windows / macOS / Linux，可内嵌本地引擎开箱即用）**、**Docker 自托管后端**，并已为 **移动端（PWA / Capacitor）** 预留统一共享层。
 
-## Docker 一键启动
+详细架构与接口设计请参阅 [docs/DESIGN.md](docs/DESIGN.md)。
 
-需要 Docker 和 Docker Compose 2.24+。进入本项目目录后运行：
+---
 
-```sh
-docker compose up -d --build
+## 核心特性
+
+- **机票含税比价 + 多渠道 OTA 采集**：
+  - 支持 API.SH（Trip.com）、SerpApi（Google Flights）、道友 API（国航）等商业/聚合含税数据源；
+  - 集成 [**dengmeiluan/ticket-monitoring**](https://github.com/dengmeiluan/ticket-monitoring) 采集桥接架构（携程 / 飞猪 / 同程 / 途牛），国内裸票价默认作为独立「参考裸价」展示不污染含税对比，也可在后台按需开启「估算含税（机建 + 燃油）」。
+- **火车票（12306 + 聚合数据）查询**：
+  - 默认直连铁路 12306 公开票价接口，**无需 API Key、无需登录**；
+  - 自动遵循 15 天预售期规则（显示预计起售日期）、过滤当天已发车次、优先比价可购 **动卧**，无动卧时回退其他可购动车席别最低价；支持配置聚合数据作为异常兜底源。
+- **登录保护可选 + 自定义账号密码**：
+  - 默认 `AUTH_ENABLED=false` 免登录直接访问；
+  - 支持通过环境变量或后台「安全与登录设置」动态开启登录保护，自定义账号与密码（`scrypt` 随机盐哈希存储 + HMAC-SHA256 Bearer Token 跨端鉴权）。
+- **定时调度与 5 渠道推送**：
+  - 每日北京时间自动查询、启动错时补跑、失败 5min / 20min 自动重试并保留历史报价；
+  - 支持 **飞书、Bark、通用 Webhook、钉钉（企业应用 / 群机器人）、Telegram** 顺序故障转移推送。
+
+---
+
+## Monorepo 目录结构
+
+```text
+trip-monitoring-client/
+├── packages/shared/           # 跨端共享 TypeScript 类型、格式化与 API Client
+├── apps/web/                  # React + Vite + Tailwind 前端（Vercel / PWA / 桌面渲染层）
+├── apps/desktop/              # Electron 桌面端（Win / macOS / Linux，支持内置本地 Python 引擎）
+├── apps/mobile/               # 移动端接入指引（二期 Capacitor Android / iOS）
+├── apps/server/               # Python 3.12 + Flask + Waitress + SQLite 后端服务
+├── services/ticket-scraper/   # ticket-monitoring 标准化桥接服务（Sidecar / 桌面本地子进程）
+└── docs/                      # 设计文档与各数据源 / 推送配置指南
 ```
 
-打开 [监控后台](http://127.0.0.1:8787)，添加日期后点「立即查询」。最多可同时监控 60 个未过期日期。首次启动默认可查询 12306，日报进入站内推送记录。在后台「数据源设置」填入至少一个有效的机票 API Key，即可查询真实机票报价。
+---
 
-如需修改查询时间、端口或管理密码，可以使用 `.env`。首次创建时复制模板，已有 `.env` 可直接编辑。
+## 部署与运行指南
+
+### 1. Docker 部署后端（推荐 24 小时挂机）
 
 ```sh
 cp .env.example .env
-# 编辑 .env 后应用配置
-docker compose up -d
+# 轻量模式（12306 + 商业机票 API，主容器开启 read_only 只读根文件系统）
+docker compose up -d --build
+
+# 完整采集模式（额外启动 ticket-scraper Sidecar 容器）
+docker compose --profile scraper up -d --build
 ```
 
-| 配置 | 作用 |
-| --- | --- |
-| `CHECK_AT=08:00` | 每天查询时间，24 小时制，北京时间 |
-| `ADMIN_PASSWORD=` | 设置后访问后台需要登录 |
-| 数据源 API Key | 在后台「数据源设置」配置机票来源和可选的聚合数据铁路备用源，环境变量仍可作为初始配置 |
-| 推送渠道 | 在后台「推送设置」配置钉钉、Telegram、飞书、Bark 或通用 Webhook，并单独测试各渠道 |
-| `DEMO_MODE=false` | 改为 `true` 可用演示数据走通流程。演示使用单独的 SQLite 文件，演示日报保存在站内 |
+- 默认免登录访问 `http://127.0.0.1:8787`；如需开启登录，在 `.env` 设置 `AUTH_ENABLED=true`、`AUTH_USERNAME`、`AUTH_PASSWORD`，或直接进入后台「安全与登录设置」配置。
+- 若使用 Vercel 等远程前端访问，请在 `.env` 的 `CORS_ORIGINS` 中添加前端域名（例如 `https://your-app.vercel.app`）。
 
-默认端口仅绑定 `127.0.0.1`。需要远程访问时先设置 `ADMIN_PASSWORD`，通过 HTTPS 反向代理转发并设置 `SECURE_COOKIE=true`。若代理保留外部请求的 `Host`，在 `ADMIN_HOSTS` 填写允许访问的域名，多个域名用逗号分隔。`.env` 中含 `$` 的密码可以用单引号包裹，保留原值。端口冲突可调整 `HOST_PORT`。
+### 2. 部署前端到 Vercel
 
-## 在后台配置数据源
+1. 在 Vercel 导入本仓库，将 **Root Directory** 设置为 `apps/web`；
+2. 按需选择以下两种连接方式之一：
+   - **Proxy 代理模式（推荐，解决 HTTPS 页面访问 HTTP 后端的混合内容与 CORS 问题）**：在 Vercel 环境变量配置 `BACKEND_ORIGIN=http://你的服务器IP:8787`，前端保持默认同源请求 `/api/*`；
+   - **直连 HTTPS 后端模式**：在 Vercel 环境变量配置 `VITE_API_BASE_URL=https://api.your-domain.com`，并在后端 `CORS_ORIGINS` 放行 Vercel 域名。
 
-打开「数据源设置」，填入要新增或替换的 API Key，保存后下一次查询就会使用新配置，无需重启。留空会保留现有设置，使用「清除」并保存才会停用该密钥，包括此前由环境变量提供的密钥。每个数据源独立使用后台设置，尚未在后台设置的项继续读取对应环境变量。
+### 3. Electron 桌面端（Windows / macOS / Linux）
 
-密钥保存在 SQLite 数据卷中，后台只显示配置状态。更新部署时运行 `docker compose up -d --build`，容器重建后会继续使用原数据卷。
+桌面端支持 **双模式运行**：
+- **本机独立模式（默认）**：直接拉起内置 Python 后端与 `ticket-scraper` 采集服务，所有数据库与配置存于用户本机 `userData` 目录，**零服务器负载、数据完全私有**，且自动复用本机 Chrome / Microsoft Edge。
+- **远程服务器模式**：可在「服务器与连接设置」切换至远程 Docker 后端地址。
 
-## 数据来源和兜底
+**本地开发运行：**
 
-- **机票**覆盖北京首都和大兴。系统比较已配置来源返回的可核验总价。来源只给含税总价时，机建、燃油等缺失分项显示 `—`。覆盖范围和查询配额取决于所选服务。 [机票接入说明](PROVIDER_FLIGHT.md)
-- **动车**查 12306 的公开票价页，检查席别余票后再比较价格。超出预售期会显示预计起售日期。12306 查询异常可切到已配置的备用源。 [铁路接入说明](PROVIDER_RAIL.md)
-- **报价查询失败**时，暂时性错误会在 5 分钟后重试一次，再隔 20 分钟做最后一次重试。后台显示该日期最近一次成功的报价和采集时间，标记为「历史报价」。也可打开携程或 12306 手查。
-- **推送**按后台设定的顺序尝试已启用且配置齐全的渠道，首个成功后结束本次投递。所有渠道暂时失败时按 1、5、30、120 分钟间隔重试。后台始终保留完整日报与投递状态。旧版环境变量作为首次保存前的初始配置，保存后设置随 SQLite 数据卷保留。 [推送配置说明](PROVIDER_NOTIFY.md)
+```sh
+pnpm install
+pnpm build:shared
+# 终端 1：启动前端开发服务
+pnpm dev:web
+# 终端 2：启动 Electron（连接 Vite 热更新与本机 .venv 后端）
+VITE_DEV_SERVER_URL=http://localhost:5173 pnpm --filter @farewatch/desktop dev
+```
 
-日报在当天查询任务结束后汇总发送。服务在当天查询时间之后恢复时，会补跑一次当天尚未运行的任务。正在进行的查询、历史报价和待推送通知都存于 Docker 命名卷。单实例运行，容器重建可继续使用原卷。
+**三平台打包发布：**
+- 推送 `v*` tag（如 `git tag v2.0.0 && git push origin v2.0.0`），`.github/workflows/release-desktop.yml` 将自动在 Windows / macOS / Linux 矩阵中准备独立 Python 运行时并产出 `.exe`（NSIS / Portable）、`.dmg` / `.zip`、`.AppImage` / `.deb`。
 
-## 本地开发
+### 4. 本地 Python 后端开发与测试
 
 ```sh
 python3.12 -m venv .venv
-.venv/bin/pip install -r requirements.txt
-.venv/bin/python -m unittest discover -s tests -v
-.venv/bin/python -m farewatch
+.venv/bin/pip install -r apps/server/requirements.txt
+# 运行后端 56 项单元测试与爬虫桥接测试
+pnpm test:server
+PYTHONPATH=services/ticket-scraper .venv/bin/python -m unittest discover -s services/ticket-scraper -v
 ```
 
-本地运行也可在后台配置数据源和推送。使用环境变量配置时，直接运行 Python 需要设置进程环境变量，Compose 会读取 `.env`。健康检查地址为 `/healthz`。
+更多说明：
+- [机票数据源接入说明](docs/PROVIDER_FLIGHT.md)
+- [火车票数据源接入说明](docs/PROVIDER_RAIL.md)
+- [推送渠道配置说明](docs/PROVIDER_NOTIFY.md)
+- [移动端接入路线](apps/mobile/README.md)
+
+---
+
+## 致谢与开源声明（Acknowledgments）
+
+- **感谢 [dengmeiluan/ticket-monitoring](https://github.com/dengmeiluan/ticket-monitoring) 开发者 @dengmeiluan**：本项目的 OTA 多渠道机票采集桥接架构、多源价格口径区分（含税总价与国内裸价分离）及桌面本地采集思路均致敬并集成自 `ticket-monitoring`（采用 **Apache License 2.0** 协议，详见 [services/ticket-scraper/THIRD_PARTY_NOTICES.md](services/ticket-scraper/THIRD_PARTY_NOTICES.md)）。
+- **感谢原 `jingkun-fare-watch`（京昆票价监控）开发者与贡献者**：本项目基于原京昆票价监控服务端重构演进而来，保留并扩展了其简洁可靠的 12306 动车动卧查询、机票含税核验、SQLite 调度重试队列及 5 渠道日报推送底座。
+- **合规与免责声明**：本项目仅用于个人出行比价与技术学习交流，请遵守各航空公司、OTA 平台及铁路 12306 的服务条款并合理控制查询频率；实际票价、税费与余票状态请以下单支付页面为准。

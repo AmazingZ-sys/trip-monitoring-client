@@ -1,0 +1,16 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "vite",
+  "buildCommand": "pnpm --filter @farewatch/shared build && pnpm --filter @farewatch/web build",
+  "outputDirectory": "dist",
+  "rewrites": [
+    {
+      "source": "/healthz",
+      "destination": "/api/__healthz"
+    },
+    {
+      "source": "/((?!api/|healthz|assets/|manifest\\.json|icon\\.svg).*)",
+      "destination": "/index.html"
+    }
+  ]
+}

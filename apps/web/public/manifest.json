@@ -1,0 +1,16 @@
+{
+  "name": "京昆出行票价监控",
+  "short_name": "京昆票价",
+  "description": "机票含税 + OTA 多渠道采集 + 12306 动车动卧票价监控客户端",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f8fafc",
+  "theme_color": "#0f172a",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}

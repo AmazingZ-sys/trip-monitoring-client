@@ -1,0 +1,52 @@
+name: Release Desktop (Win / macOS / Linux)
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  build-desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target_platform: win32-x64
+          - os: macos-latest
+            target_platform: darwin-arm64
+          - os: ubuntu-latest
+            target_platform: linux-x64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile || pnpm install
+      - name: Prepare standalone Python runtime
+        env:
+          TARGET_PLATFORM: ${{ matrix.target_platform }}
+        run: pnpm --filter @farewatch/desktop prepare:python
+      - name: Build desktop artifacts
+        run: |
+          pnpm build:desktop
+          pnpm --filter @farewatch/desktop dist --publish never
+      - name: Upload release assets
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            apps/desktop/release/*.exe
+            apps/desktop/release/*.dmg
+            apps/desktop/release/*.zip
+            apps/desktop/release/*.AppImage
+            apps/desktop/release/*.deb
+            apps/desktop/release/*.yml

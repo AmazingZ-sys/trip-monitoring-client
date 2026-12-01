@@ -1,0 +1,23 @@
+{
+  "name": "@farewatch/desktop",
+  "version": "2.0.0",
+  "private": true,
+  "description": "Electron desktop client with embedded Python & ticket-monitoring engine",
+  "main": "dist/main.js",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "dev": "electron .",
+    "prepare:python": "node scripts/prepare-python-runtime.mjs",
+    "dist": "electron-builder --config electron-builder.yml"
+  },
+  "dependencies": {
+    "@farewatch/shared": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.2",
+    "electron": "^33.2.1",
+    "electron-builder": "^25.1.8",
+    "typescript": "^5.7.2"
+  }
+}
