@@ -247,13 +247,22 @@ jobs:
 
       - name: Deploy to Vercel (if Secrets configured)
         id: vercel_deploy
-        if: ${{ secrets.VERCEL_TOKEN != '' && secrets.VERCEL_ORG_ID != '' && secrets.VERCEL_PROJECT_ID != '' }}
         env:
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
           VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
           VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
           IS_PRERELEASE: ${{ needs.prepare-release.outputs.is_prerelease }}
+          RELEASE_VERSION: ${{ needs.prepare-release.outputs.version }}
         run: |
+          if [ -z "$VERCEL_TOKEN" ] || [ -z "$VERCEL_ORG_ID" ] || [ -z "$VERCEL_PROJECT_ID" ]; then
+            {
+              echo "### Vercel Deployment Skipped"
+              echo "已打包 \`trip-monitoring-web-vercel-${RELEASE_VERSION}.tar.gz\` 并上传到 GitHub Release。"
+              echo "如需发布 Release 时自动部署到 Vercel，请在仓库 Settings -> Secrets and variables -> Actions 中配置 \`VERCEL_TOKEN\`、\`VERCEL_ORG_ID\`、\`VERCEL_PROJECT_ID\`。"
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
           npm install -g vercel@latest
           ENV_FLAG="--environment=production"
           DEPLOY_PROD="--prod"
@@ -265,14 +274,7 @@ jobs:
           vercel build $DEPLOY_PROD --token="$VERCEL_TOKEN"
           DEPLOY_URL="$(vercel deploy --prebuilt $DEPLOY_PROD --token="$VERCEL_TOKEN")"
           echo "url=$DEPLOY_URL" >> "$GITHUB_OUTPUT"
-          echo "### Vercel Deployment" >> "$GITHUB_STEP_SUMMARY"
-          echo "- URL: $DEPLOY_URL" >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Notice when Vercel Secrets are not configured
-        if: ${{ secrets.VERCEL_TOKEN == '' || secrets.VERCEL_ORG_ID == '' || secrets.VERCEL_PROJECT_ID == '' }}
-        run: |
           {
-            echo "### Vercel Deployment Skipped"
-            echo "已打包 \`trip-monitoring-web-vercel-${{ needs.prepare-release.outputs.version }}.tar.gz\` 并上传到 GitHub Release。"
-            echo "如需发布 Release 时自动部署到 Vercel，请在仓库 Settings -> Secrets and variables -> Actions 中配置 \`VERCEL_TOKEN\`、\`VERCEL_ORG_ID\`、\`VERCEL_PROJECT_ID\`。"
+            echo "### Vercel Deployment"
+            echo "- URL: $DEPLOY_URL"
           } >> "$GITHUB_STEP_SUMMARY"
