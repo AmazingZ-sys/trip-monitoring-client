@@ -4,12 +4,15 @@ import { AuthSettingsDialog } from './components/AuthSettingsDialog';
 import { NotifySettingsDialog } from './components/NotifySettingsDialog';
 import { ServerSettingsDialog } from './components/ServerSettingsDialog';
 import { SourceSettingsDialog } from './components/SourceSettingsDialog';
+import { UpdateDialog } from './components/UpdateDialog';
 import { DashboardPage } from './pages/DashboardPage';
 import { LoginPage } from './pages/LoginPage';
 import {
+  getAppVersion,
   loadInitialConnection,
   persistConnectionConfig,
   persistToken,
+  type AppUpdateState,
   type ConnectionMode,
 } from './platform/bridge';
 
@@ -21,11 +24,16 @@ export function App() {
   const [token, setToken] = useState<string | null>(null);
   const [authStatus, setAuthStatus] = useState<AuthStatus | null>(null);
   const [connectionError, setConnectionError] = useState('');
+  const [appVersion, setAppVersion] = useState(() =>
+    typeof __APP_VERSION__ === 'string' && __APP_VERSION__ ? __APP_VERSION__ : '0.1.0-beta.5',
+  );
+  const [updateState, setUpdateState] = useState<AppUpdateState | null>(null);
 
   const [sourceOpen, setSourceOpen] = useState(false);
   const [notifyOpen, setNotifyOpen] = useState(false);
   const [authOpen, setAuthOpen] = useState(false);
   const [serverOpen, setServerOpen] = useState(false);
+  const [updateOpen, setUpdateOpen] = useState(false);
   const [refreshTick, setRefreshTick] = useState(0);
 
   const baseUrlRef = useRef(baseUrl);
@@ -59,6 +67,22 @@ export function App() {
   }, [client]);
 
   useEffect(() => {
+    getAppVersion().then(setAppVersion);
+
+    const unsubStatus = window.desktopBridge?.onUpdateStatus?.((next) => {
+      setUpdateState(next);
+    });
+    const unsubOpen = window.desktopBridge?.onOpenUpdateDialog?.(() => {
+      setUpdateOpen(true);
+    });
+
+    window.desktopBridge
+      ?.getUpdateState?.()
+      .then((initialUpdate) => {
+        if (initialUpdate) setUpdateState(initialUpdate);
+      })
+      .catch(() => {});
+
     loadInitialConnection().then(async (initial) => {
       setMode(initial.mode);
       setBaseUrl(initial.baseUrl);
@@ -69,7 +93,12 @@ export function App() {
       await checkAuthStatus();
       setReady(true);
     });
-  }, []);
+
+    return () => {
+      unsubStatus?.();
+      unsubOpen?.();
+    };
+  }, [checkAuthStatus]);
 
   async function handleLoginSuccess(newToken: string | null) {
     tokenRef.current = newToken;
@@ -119,7 +148,7 @@ export function App() {
           <div className="max-w-md w-full rounded-2xl border border-slate-200 bg-white p-6 text-center space-y-4 shadow-sm">
             <h1 className="text-lg font-bold text-slate-900">无法连接后端服务</h1>
             <p className="text-xs text-rose-600">{connectionError}</p>
-            <div className="flex justify-center gap-2.5">
+            <div className="flex justify-center gap-2.5 flex-wrap">
               <button
                 type="button"
                 onClick={checkAuthStatus}
@@ -134,6 +163,13 @@ export function App() {
               >
                 配置服务器地址
               </button>
+              <button
+                type="button"
+                onClick={() => setUpdateOpen(true)}
+                className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                v{appVersion} · 检查更新
+              </button>
             </div>
           </div>
         </div>
@@ -143,6 +179,14 @@ export function App() {
           remoteUrl={remoteUrl}
           onClose={() => setServerOpen(false)}
           onApply={handleApplyServer}
+        />
+        <UpdateDialog
+          open={updateOpen}
+          appVersion={appVersion}
+          serverVersion={null}
+          updateState={updateState}
+          onUpdateStateChange={setUpdateState}
+          onClose={() => setUpdateOpen(false)}
         />
       </>
     );
@@ -162,10 +206,13 @@ export function App() {
         <DashboardPage
           client={client}
           connectionMode={mode}
+          appVersion={appVersion}
+          updateState={updateState}
           onOpenSources={() => setSourceOpen(true)}
           onOpenNotify={() => setNotifyOpen(true)}
           onOpenAuth={() => setAuthOpen(true)}
           onOpenServer={() => setServerOpen(true)}
+          onOpenUpdate={() => setUpdateOpen(true)}
           onLogout={handleLogout}
           refreshTick={refreshTick}
         />
@@ -198,6 +245,14 @@ export function App() {
         remoteUrl={remoteUrl}
         onClose={() => setServerOpen(false)}
         onApply={handleApplyServer}
+      />
+      <UpdateDialog
+        open={updateOpen}
+        appVersion={appVersion}
+        serverVersion={authStatus?.version}
+        updateState={updateState}
+        onUpdateStateChange={setUpdateState}
+        onClose={() => setUpdateOpen(false)}
       />
     </>
   );

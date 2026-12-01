@@ -1,4 +1,4 @@
-import { Lock, Server } from 'lucide-react';
+import { Server } from 'lucide-react';
 import { useState } from 'react';
 import type { FarewatchClient } from '@farewatch/shared';
 
@@ -33,11 +33,9 @@ export function LoginPage({ client, onSuccess, onOpenServerSettings }: LoginPage
     <div className="min-h-screen flex flex-col items-center justify-center px-4 py-12 bg-slate-50">
       <div className="w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-6 shadow-sm space-y-5">
         <div className="flex items-center gap-3">
-          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-slate-900 text-white">
-            <Lock className="w-5 h-5" />
-          </div>
+          <img src="./icon.svg" alt="出行票价监控" className="h-10 w-10 rounded-xl shadow-sm" />
           <div>
-            <h1 className="text-lg font-bold text-slate-900">登录京昆票价监控</h1>
+            <h1 className="text-lg font-bold text-slate-900">登录出行票价监控</h1>
             <p className="text-xs text-slate-500">当前后端已开启账号密码保护</p>
           </div>
         </div>

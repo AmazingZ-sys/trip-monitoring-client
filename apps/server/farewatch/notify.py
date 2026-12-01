@@ -292,7 +292,7 @@ def _deliver(channel: str, values: dict, title: str, body: str, event_id: str) -
             "title": _preview(title, 128),
             "body": _preview(body, 2400),
             "device_key": _value(values, "device_key"),
-            "group": "京昆票价监控",
+            "group": "出行票价监控",
         }
         result = _post(base.rstrip("/") + "/push", payload, {}, expect_json=True)
         if result.get("code") != 200:

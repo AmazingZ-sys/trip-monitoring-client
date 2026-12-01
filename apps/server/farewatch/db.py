@@ -265,7 +265,7 @@ class Database:
                                     ORDER BY created_at DESC LIMIT 1''', (TEST_TITLE, target_channel)).fetchone()
             if prior and now - prior['created_at'] < 30:
                 return False
-            self._add_notification(conn, uuid4().hex, TEST_TITLE, '这是一条来自京昆票价监控的测试通知。', now, target_channel)
+            self._add_notification(conn, uuid4().hex, TEST_TITLE, '这是一条来自出行票价监控的测试通知。', now, target_channel)
             return True
 
     def due_notification(self, now):

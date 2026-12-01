@@ -34,7 +34,8 @@ A cross-platform **travel & trip fare monitoring Monorepo** built for personal v
   - Enforces the **15-day presale window** (displaying expected ticket release dates), filters departed trains on the travel day, prioritizes available **EMU Sleepers (动卧)** before falling back to the cheapest available EMU seat (`G`/`D`/`C`), and supports Juhe Data as an automatic fallback source.
 - **Zero-Server Desktop Mode (Privacy-First)**:
   - Electron desktop builds default to **Local Standalone Mode**, launching an embedded Python 3.12 runtime and local scraper bridge so all SQLite data, API keys, and OTA cookies remain strictly on your device—zero load on external servers;
-  - Optionally switchable to **Remote Server Mode** to connect to your 24/7 Docker instance.
+  - Optionally switchable to **Remote Server Mode** to connect to your 24/7 Docker instance;
+  - **Built-in Version Management & GitHub Releases Auto-Update**: Checks GitHub Releases (stable or optional Beta pre-releases) automatically or on demand; supports in-app download + restart-to-install on Windows / Linux AppImage and architecture-matched DMG/installer download on macOS (Apple Silicon & Intel).
 - **Optional Authentication with Custom Credentials**:
   - Auth is **disabled by default (`AUTH_ENABLED=false`)** for instant local access;
   - Enable login protection anytime via environment variables or the in-app **Security & Login Settings** dialog with custom username and password (`scrypt` salted hash + HMAC-SHA256 Bearer tokens).
@@ -113,16 +114,18 @@ Download pre-built artifacts from the **[GitHub Releases](https://github.com/Ama
 
 > **First-Run Note**: Unsigned community builds may trigger Windows SmartScreen. Click **More info → Run anyway** to proceed.
 
-### 2. macOS (Apple Silicon `arm64`)
+### 2. macOS (Apple Silicon `arm64` / Intel `x64`)
 
-| Artifact | Type | Notes |
-| :--- | :--- | :--- |
-| `trip-monitoring-client-<version>-mac-arm64.dmg` | Disk Image | Drag the app into `/Applications` |
-| `trip-monitoring-client-<version>-mac-arm64.zip` | Archive | Unzip and launch directly |
+| Artifact | Architecture | Type | Notes |
+| :--- | :--- | :--- | :--- |
+| `trip-monitoring-client-<version>-mac-arm64.dmg` | Apple Silicon (M1–M4) | Disk Image | Drag the app into `/Applications` |
+| `trip-monitoring-client-<version>-mac-arm64.zip` | Apple Silicon (M1–M4) | Archive | Unzip and launch directly |
+| `trip-monitoring-client-<version>-mac-x64.dmg` | Intel (x86_64) | Disk Image | Drag the app into `/Applications` |
+| `trip-monitoring-client-<version>-mac-x64.zip` | Intel (x86_64) | Archive | Unzip and launch directly |
 
 > **First-Run Note**: Because the build is not Apple-notarized, if macOS Gatekeeper warns that the app cannot be verified or is damaged, clear the quarantine attribute once in Terminal:
 > ```sh
-> xattr -cr "/Applications/京昆票价监控.app"
+> xattr -cr "/Applications/出行票价监控.app"
 > ```
 
 ### 3. Linux (x64)

@@ -2,9 +2,56 @@ import { safeHttpsUrl } from '@farewatch/shared';
 
 export type ConnectionMode = 'local' | 'remote';
 
+export type UpdateStatusKind =
+  | 'idle'
+  | 'checking'
+  | 'available'
+  | 'not-available'
+  | 'downloading'
+  | 'downloaded'
+  | 'error';
+
+export type UpdateInstallMode = 'auto' | 'installer';
+
+export interface UpdateProgress {
+  percent: number;
+  transferred: number;
+  total: number;
+  bytesPerSecond: number;
+}
+
+export interface UpdatePreferences {
+  autoCheckUpdates: boolean;
+  allowPrerelease: boolean;
+}
+
+export interface AppUpdateState {
+  status: UpdateStatusKind;
+  currentVersion: string;
+  platform: string;
+  arch: string;
+  installMode: UpdateInstallMode;
+  autoCheckUpdates: boolean;
+  allowPrerelease: boolean;
+  latestVersion: string | null;
+  releaseName: string | null;
+  releaseNotes: string | null;
+  releaseUrl: string | null;
+  publishedAt: string | null;
+  isPrerelease: boolean;
+  assetName: string | null;
+  assetUrl: string | null;
+  assetSize: number | null;
+  progress: UpdateProgress | null;
+  downloadedFilePath: string | null;
+  checkedAt: number | null;
+  error: string | null;
+}
+
 export interface DesktopBridge {
   isDesktop: boolean;
   platform: string;
+  arch?: string;
   getVersion(): Promise<string>;
   getLocalEngineUrl(): Promise<string | null>;
   getLocalEngineStatus(): Promise<{
@@ -27,6 +74,16 @@ export interface DesktopBridge {
   getToken(): Promise<string | null>;
   setToken(token: string | null): Promise<void>;
   openExternal(url: string): Promise<boolean>;
+
+  getUpdateState?(): Promise<AppUpdateState | null>;
+  checkForUpdates?(): Promise<AppUpdateState | null>;
+  downloadUpdate?(): Promise<AppUpdateState | null>;
+  cancelUpdateDownload?(): Promise<AppUpdateState | null>;
+  installUpdate?(): Promise<{ ok: boolean; error?: string }>;
+  revealUpdateFile?(): Promise<boolean>;
+  setUpdatePreferences?(prefs: Partial<UpdatePreferences>): Promise<AppUpdateState | null>;
+  onUpdateStatus?(callback: (state: AppUpdateState) => void): () => void;
+  onOpenUpdateDialog?(callback: () => void): () => void;
 }
 
 declare global {
@@ -38,8 +95,24 @@ declare global {
 const TOKEN_KEY = 'farewatch_auth_token';
 const SERVER_URL_KEY = 'farewatch_server_url';
 
+export const GITHUB_RELEASES_PAGE = 'https://github.com/AmazingZ-sys/trip-monitoring-client/releases';
+export const GITHUB_RELEASES_API =
+  'https://api.github.com/repos/AmazingZ-sys/trip-monitoring-client/releases?per_page=10';
+
 export function isDesktopApp(): boolean {
   return Boolean(window.desktopBridge?.isDesktop);
+}
+
+export async function getAppVersion(): Promise<string> {
+  if (window.desktopBridge?.isDesktop) {
+    try {
+      const ver = await window.desktopBridge.getVersion();
+      if (ver) return ver;
+    } catch {
+      // fall back to build-time version
+    }
+  }
+  return typeof __APP_VERSION__ === 'string' && __APP_VERSION__ ? __APP_VERSION__ : '2.0.0';
 }
 
 export async function loadInitialConnection(): Promise<{

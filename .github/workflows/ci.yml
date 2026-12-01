@@ -42,3 +42,5 @@ jobs:
         run: pnpm build:web
       - name: Build desktop
         run: pnpm build:desktop
+      - name: Run desktop unit tests
+        run: pnpm --filter @farewatch/desktop test

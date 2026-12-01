@@ -2,11 +2,14 @@ import {
   Bell,
   CalendarPlus,
   Database as DatabaseIcon,
+  Download,
   ExternalLink,
   LogOut,
   RefreshCw,
   Server,
   Shield,
+  Sparkles,
+  X,
 } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import {
@@ -18,15 +21,18 @@ import {
   type NotifyChannelId,
 } from '@farewatch/shared';
 import { DateQuoteCard } from '../components/QuoteCard';
-import { isDesktopApp, openExternalUrl, type ConnectionMode } from '../platform/bridge';
+import { isDesktopApp, openExternalUrl, type AppUpdateState, type ConnectionMode } from '../platform/bridge';
 
 interface DashboardPageProps {
   client: FarewatchClient;
   connectionMode: ConnectionMode;
+  appVersion: string;
+  updateState: AppUpdateState | null;
   onOpenSources: () => void;
   onOpenNotify: () => void;
   onOpenAuth: () => void;
   onOpenServer: () => void;
+  onOpenUpdate: () => void;
   onLogout: () => void;
   refreshTick: number;
 }
@@ -34,13 +40,17 @@ interface DashboardPageProps {
 export function DashboardPage({
   client,
   connectionMode,
+  appVersion,
+  updateState,
   onOpenSources,
   onOpenNotify,
   onOpenAuth,
   onOpenServer,
+  onOpenUpdate,
   onLogout,
   refreshTick,
 }: DashboardPageProps) {
+  const [bannerDismissedVersion, setBannerDismissedVersion] = useState<string | null>(null);
   const [state, setState] = useState<AppState | null>(null);
   const [loadError, setLoadError] = useState('');
   const [singleDate, setSingleDate] = useState('');
@@ -139,16 +149,21 @@ export function DashboardPage({
     }
   }
 
+  const hasUpdate = Boolean(
+    updateState && (updateState.status === 'available' || updateState.status === 'downloaded'),
+  );
+  const showUpdateBanner = Boolean(
+    hasUpdate && updateState?.latestVersion && bannerDismissedVersion !== updateState.latestVersion,
+  );
+
   return (
     <div className="min-h-screen flex flex-col bg-slate-50">
       <header className="sticky top-0 z-30 border-b border-slate-200/80 bg-white/90 backdrop-blur-md">
         <div className="mx-auto max-w-6xl px-4 py-3 flex items-center justify-between gap-3 flex-wrap">
           <div className="flex items-center gap-2.5">
-            <span className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-slate-900 text-sm font-bold text-white">
-              昆
-            </span>
+            <img src="./icon.svg" alt="出行票价监控" className="h-8 w-8 rounded-xl shadow-sm" />
             <div>
-              <span className="font-bold text-slate-900 text-sm sm:text-base">京昆出行票价监控</span>
+              <span className="font-bold text-slate-900 text-sm sm:text-base">出行票价监控</span>
               {state?.demo && (
                 <span className="ml-2 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-medium text-amber-800">
                   演示数据
@@ -161,6 +176,24 @@ export function DashboardPage({
             <span className="hidden md:inline text-xs text-slate-500 mr-1">
               {state ? `${state.today} · 北京时间` : '北京时间 UTC+8'}
             </span>
+            <button
+              type="button"
+              onClick={onOpenUpdate}
+              title="版本信息与检查更新"
+              className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-medium transition ${
+                hasUpdate
+                  ? 'border-sky-300 bg-sky-50 text-sky-800 hover:bg-sky-100'
+                  : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+              }`}
+            >
+              {hasUpdate ? <Sparkles className="w-3.5 h-3.5 text-sky-600" /> : <Download className="w-3.5 h-3.5" />}
+              <span className="tabular-nums">v{appVersion}</span>
+              {hasUpdate && (
+                <span className="rounded-full bg-sky-600 px-1.5 py-0.5 text-[10px] font-semibold text-white leading-none">
+                  {updateState?.status === 'downloaded' ? '待安装' : '新版本'}
+                </span>
+              )}
+            </button>
             <button
               type="button"
               onClick={onOpenServer}
@@ -192,6 +225,35 @@ export function DashboardPage({
       </header>
 
       <main className="flex-1 mx-auto w-full max-w-6xl px-4 py-6 space-y-6">
+        {showUpdateBanner && updateState?.latestVersion && (
+          <div className="rounded-2xl border border-sky-200 bg-sky-50 px-4 py-3 flex items-center justify-between gap-3 flex-wrap">
+            <div className="flex items-center gap-2.5 text-xs text-sky-950">
+              <Sparkles className="w-4 h-4 text-sky-600 shrink-0" />
+              <span>
+                {updateState.status === 'downloaded'
+                  ? `新版本 v${updateState.latestVersion} 已下载完成，可立即安装。`
+                  : `检测到新版本 v${updateState.latestVersion}（当前 v${appVersion}）。`}
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={onOpenUpdate}
+                className="rounded-xl bg-sky-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-sky-700"
+              >
+                {updateState.status === 'downloaded' ? '立即安装' : '查看并更新'}
+              </button>
+              <button
+                type="button"
+                aria-label="关闭更新提示"
+                onClick={() => setBannerDismissedVersion(updateState.latestVersion)}
+                className="rounded-lg p-1 text-sky-700 hover:bg-sky-100"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+        )}
         <section className="rounded-2xl bg-slate-900 text-white p-5 sm:p-6 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
             <p className="text-xs font-medium text-sky-300 tracking-wide uppercase">单人单程人民币 · 机票 + 12306 动车</p>
@@ -380,7 +442,9 @@ export function DashboardPage({
 
       <footer className="border-t border-slate-200 bg-white">
         <div className="mx-auto max-w-6xl px-4 py-4 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-slate-500">
-          <span>单人单程人民币报价，实际成交请以航司/OTA 及 12306 支付页为准。</span>
+          <span>
+            出行票价监控 v{appVersion} · 单人单程人民币报价，实际成交请以航司/OTA 及 12306 支付页为准。
+          </span>
           <div className="flex items-center gap-4">
             {state?.links.flight && (
               <button

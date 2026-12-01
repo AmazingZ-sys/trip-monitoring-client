@@ -34,7 +34,8 @@
   - 自动遵循 **15 天预售期**（未开售时显示预计起售日期）、过滤当天已发车次、优先比价可购 **动卧**，无动卧时自动回退其他可购席别最低价；支持配置聚合数据作为异常兜底源。
 - **桌面端内置引擎，零服务器负担**：
   - Electron 客户端支持 **本机独立模式（默认）**：内置嵌入式 Python 3.12 运行时与本地采集桥接，数据库与 Cookie 100% 保存在用户本机，不访问任何第三方或作者服务器；
-  - 也支持一键切换为 **远程服务器模式**，连接自建 Docker 实现 24 小时云端定时盯盘。
+  - 也支持一键切换为 **远程服务器模式**，连接自建 Docker 实现 24 小时云端定时盯盘；
+  - **内置版本管理与 GitHub Releases 自动更新**：启动时或手动检查仓库最新正式版 / Beta 版，Windows / Linux AppImage 支持应用内一键下载并重启覆盖更新，macOS（Apple Silicon & Intel）支持匹配架构安装包下载与一键打开安装。
 - **可选登录与自定义账号密码**：
   - 默认 `AUTH_ENABLED=false` 免登录直用；
   - 公网或 Vercel 部署时，可在环境变量或后台「安全与登录设置」动态开启登录保护并自定义账号密码（`scrypt` 随机盐哈希存储 + HMAC-SHA256 Bearer Token 跨端鉴权）。
@@ -113,16 +114,18 @@ trip-monitoring-client/
 
 > **首次运行提示**：安装包暂未购买商业代码签名证书。若 Windows Defender SmartScreen 弹出「Windows 已保护你的电脑」，点击 **更多信息 → 仍要运行** 即可。
 
-### 2. macOS（Apple Silicon `arm64`）
+### 2. macOS（Apple Silicon `arm64` / Intel `x64`）
 
-| 文件名 | 形态 | 说明 |
-| :--- | :--- | :--- |
-| `trip-monitoring-client-<version>-mac-arm64.dmg` | 磁盘镜像 | 打开后将应用拖入 `Applications` 文件夹 |
-| `trip-monitoring-client-<version>-mac-arm64.zip` | 压缩包 | 解压后直接运行 `.app` |
+| 文件名 | 适用芯片 | 形态 | 说明 |
+| :--- | :--- | :--- | :--- |
+| `trip-monitoring-client-<version>-mac-arm64.dmg` | Apple Silicon（M1–M4） | 磁盘镜像 | 打开后将应用拖入 `Applications` 文件夹 |
+| `trip-monitoring-client-<version>-mac-arm64.zip` | Apple Silicon（M1–M4） | 压缩包 | 解压后直接运行 `.app` |
+| `trip-monitoring-client-<version>-mac-x64.dmg` | Intel（x86_64） | 磁盘镜像 | 打开后将应用拖入 `Applications` 文件夹 |
+| `trip-monitoring-client-<version>-mac-x64.zip` | Intel（x86_64） | 压缩包 | 解压后直接运行 `.app` |
 
 > **首次运行提示**：由于未进行 Apple 公证（Notarization），首次打开如提示「无法验证开发者」或「已损坏」，请在终端执行以下命令放行后即可正常打开：
 > ```sh
-> xattr -cr "/Applications/京昆票价监控.app"
+> xattr -cr "/Applications/出行票价监控.app"
 > ```
 
 ### 3. Linux（x64）

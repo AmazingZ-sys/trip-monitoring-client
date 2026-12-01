@@ -30,6 +30,14 @@ if (!archiveName) {
   throw new Error(`Unsupported target platform for standalone Python: ${platformKey}`);
 }
 
+const hostKey = `${process.platform}-${process.arch}`;
+console.log(`Preparing standalone Python for ${platformKey} (host: ${hostKey})...`);
+if (platformKey === 'darwin-arm64' && hostKey === 'darwin-x64') {
+  throw new Error(
+    'Cannot execute arm64 Python pip install on an Intel (x64) macOS host. Build darwin-arm64 on Apple Silicon or CI (macos-latest).',
+  );
+}
+
 const archivePath = path.join(desktopRoot, 'resources', archiveName);
 fs.mkdirSync(path.dirname(targetDir), { recursive: true });
 if (fs.existsSync(targetDir)) {

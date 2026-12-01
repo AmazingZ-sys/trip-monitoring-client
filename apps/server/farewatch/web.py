@@ -28,6 +28,7 @@ from .source_settings import (
     validate_source_update,
     validate_ticket_monitor_update,
 )
+from .version import APP_VERSION
 from .worker import LINKS, shanghai_now
 
 
@@ -100,7 +101,7 @@ def create_app(db, worker, password='', secure_cookie=False, trusted_hosts=None,
         template_file = Path(app.root_path, app.template_folder or 'templates', 'index.html')
         if template_file.is_file():
             return render_template('index.html', login=not authorized(), demo=worker.demo)
-        return {'service': 'trip-monitoring-client', 'status': 'ok', 'version': '2.0.0'}
+        return {'service': 'trip-monitoring-client', 'status': 'ok', 'version': APP_VERSION}
 
     @app.get('/<path:asset_path>')
     def spa_or_asset(asset_path):
@@ -117,7 +118,7 @@ def create_app(db, worker, password='', secure_cookie=False, trusted_hosts=None,
     def health():
         with db.connection() as conn:
             conn.execute('SELECT COUNT(*) FROM settings').fetchone()
-        return {'status': 'ok', 'version': '2.0.0'}
+        return {'status': 'ok', 'version': APP_VERSION}
 
     @app.get('/api/auth/status')
     def auth_status():
@@ -128,7 +129,7 @@ def create_app(db, worker, password='', secure_cookie=False, trusted_hosts=None,
             'authenticated': authed,
             'username': cfg['username'] if authed else None,
             'demo': worker.demo,
-            'version': '2.0.0',
+            'version': APP_VERSION,
         }
 
     def _handle_login():
