@@ -1,0 +1,37 @@
+# Python & Virtualenv
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+
+# Local Data & Env
+.env
+.env.local
+.env.*.local
+data/
+*.db
+*.db-shm
+*.db-wal
+*.db.lock
+
+# Node & Monorepo Build Artifacts
+node_modules/
+.pnpm-store/
+dist/
+dist-electron/
+release/
+out/
+.turbo/
+.vercel/
+
+# Desktop Embedded Runtime
+apps/desktop/resources/python/
+apps/desktop/resources/browsers/
+
+# OS & Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
