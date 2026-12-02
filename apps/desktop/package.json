@@ -1,6 +1,6 @@
 {
   "name": "@farewatch/desktop",
-  "version": "0.1.0-beta.8",
+  "version": "0.1.0-beta.9",
   "private": true,
   "description": "Electron desktop client with embedded Python & ticket-monitoring engine",
   "homepage": "https://github.com/AmazingZ-sys/trip-monitoring-client",
