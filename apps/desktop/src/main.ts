@@ -10,6 +10,7 @@ interface DesktopConfig {
   remoteUrl: string;
   autoCheckUpdates: boolean;
   allowPrerelease: boolean;
+  updateProxyUrl: string;
 }
 
 let mainWindow: BrowserWindow | null = null;
@@ -61,6 +62,7 @@ function readConfig(): DesktopConfig {
       autoCheckUpdates: typeof parsed.autoCheckUpdates === 'boolean' ? parsed.autoCheckUpdates : true,
       allowPrerelease:
         typeof parsed.allowPrerelease === 'boolean' ? parsed.allowPrerelease : defaultAllowPrerelease(),
+      updateProxyUrl: typeof parsed.updateProxyUrl === 'string' ? parsed.updateProxyUrl.trim() : '',
     };
   } catch {
     return {
@@ -68,6 +70,7 @@ function readConfig(): DesktopConfig {
       remoteUrl: '',
       autoCheckUpdates: true,
       allowPrerelease: defaultAllowPrerelease(),
+      updateProxyUrl: '',
     };
   }
 }
@@ -337,6 +340,7 @@ if (!gotSingleInstanceLock) {
         return {
           autoCheckUpdates: latest.autoCheckUpdates,
           allowPrerelease: latest.allowPrerelease,
+          proxyUrl: latest.updateProxyUrl,
         };
       },
       savePreferences: (prefs) => {
@@ -345,6 +349,7 @@ if (!gotSingleInstanceLock) {
           ...latest,
           autoCheckUpdates: prefs.autoCheckUpdates,
           allowPrerelease: prefs.allowPrerelease,
+          updateProxyUrl: prefs.proxyUrl,
         });
       },
       onStateChanged: (state) => {

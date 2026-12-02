@@ -8,7 +8,7 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { formatTimestamp } from '@farewatch/shared';
 import {
   GITHUB_RELEASES_API,
@@ -128,6 +128,14 @@ export function UpdateDialog({
     error: null,
   });
   const [installError, setInstallError] = useState('');
+  const [proxyInput, setProxyInput] = useState('');
+  const [proxyFeedback, setProxyFeedback] = useState('');
+  const [savingProxy, setSavingProxy] = useState(false);
+
+  useEffect(() => {
+    setProxyInput(updateState?.proxyUrl ?? '');
+    setProxyFeedback('');
+  }, [updateState?.proxyUrl, open]);
 
   async function handleCheckUpdates() {
     setInstallError('');
@@ -187,6 +195,25 @@ export function UpdateDialog({
     if (next) onUpdateStateChange(next);
   }
 
+  async function handleSaveProxy(rawValue: string) {
+    if (!desktop || !window.desktopBridge?.setUpdatePreferences || savingProxy) return;
+    setSavingProxy(true);
+    setProxyFeedback('');
+    try {
+      const trimmed = rawValue.trim();
+      const next = await window.desktopBridge.setUpdatePreferences({ proxyUrl: trimmed });
+      if (next) {
+        onUpdateStateChange(next);
+        if (!next.error) {
+          setProxyInput(next.proxyUrl ?? '');
+          setProxyFeedback(next.proxyUrl ? `已保存代理：${next.proxyUrl}` : '已恢复跟随系统代理');
+        }
+      }
+    } finally {
+      setSavingProxy(false);
+    }
+  }
+
   async function handleDownload() {
     setInstallError('');
     if (!desktop || !window.desktopBridge?.downloadUpdate) return;
@@ -225,6 +252,8 @@ export function UpdateDialog({
   const progress = desktop ? updateState?.progress : null;
   const isChecking = status === 'checking';
   const isDownloading = status === 'downloading';
+  const normalizedCurrent = (updateState?.currentVersion ?? appVersion).trim().replace(/^v/i, '');
+  const hasDiscoveredUpdate = Boolean(latestVersion && latestVersion !== normalizedCurrent);
 
   return (
     <Modal open={open} title="版本信息与检查更新" onClose={onClose} maxWidthClass="max-w-xl">
@@ -287,6 +316,55 @@ export function UpdateDialog({
                 />
               </label>
             </div>
+            <div className="border-t border-slate-100 pt-2.5 space-y-2">
+              <div>
+                <p className="text-xs font-semibold text-slate-800">更新代理（留空默认跟随系统代理）</p>
+                <p className="text-[11px] text-slate-500">
+                  支持 http://、https://、socks5://，也可读取系统代理与 HTTPS_PROXY 环境变量
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <input
+                  type="text"
+                  value={proxyInput}
+                  disabled={isChecking || isDownloading || savingProxy}
+                  onChange={(e) => {
+                    setProxyInput(e.target.value);
+                    if (proxyFeedback) setProxyFeedback('');
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      handleSaveProxy(proxyInput);
+                    }
+                  }}
+                  placeholder="例如 http://127.0.0.1:7890 或 socks5://127.0.0.1:7890"
+                  className="min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-800 placeholder:text-slate-400 focus:border-slate-500 focus:outline-none disabled:bg-slate-100"
+                />
+                <button
+                  type="button"
+                  disabled={isChecking || isDownloading || savingProxy}
+                  onClick={() => handleSaveProxy(proxyInput)}
+                  className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-40 shrink-0"
+                >
+                  {savingProxy ? '保存中…' : '保存'}
+                </button>
+                {(proxyInput.trim() || updateState.proxyUrl) && (
+                  <button
+                    type="button"
+                    disabled={isChecking || isDownloading || savingProxy}
+                    onClick={() => {
+                      setProxyInput('');
+                      void handleSaveProxy('');
+                    }}
+                    className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs text-slate-600 hover:bg-slate-100 disabled:opacity-40 shrink-0"
+                  >
+                    清除
+                  </button>
+                )}
+              </div>
+              {proxyFeedback && <p className="text-[11px] text-emerald-700">{proxyFeedback}</p>}
+            </div>
           </div>
         )}
 
@@ -321,7 +399,7 @@ export function UpdateDialog({
           </div>
         )}
 
-        {(status === 'available' || status === 'downloading' || status === 'downloaded') && latestVersion && (
+        {(status === 'available' || status === 'downloading' || status === 'downloaded' || (status === 'error' && hasDiscoveredUpdate)) && latestVersion && (
           <div className="rounded-xl border border-sky-200 bg-sky-50/40 p-4 space-y-3">
             <div className="flex items-start justify-between gap-3">
               <div>
@@ -386,18 +464,18 @@ export function UpdateDialog({
 
             {/* Action buttons */}
             <div className="flex items-center flex-wrap gap-2 pt-1">
-              {desktop && status === 'available' && updateState?.assetUrl && (
+              {desktop && (status === 'available' || status === 'error') && updateState?.assetUrl && (
                 <button
                   type="button"
                   onClick={handleDownload}
                   className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800"
                 >
                   <Download className="w-3.5 h-3.5" />
-                  <span>立即下载更新</span>
+                  <span>{status === 'error' ? '重新下载更新' : '立即下载更新'}</span>
                 </button>
               )}
 
-              {desktop && status === 'available' && !updateState?.assetUrl && (
+              {desktop && (status === 'available' || status === 'error') && !updateState?.assetUrl && (
                 <button
                   type="button"
                   onClick={() => openExternalUrl(releaseUrl)}

@@ -6,8 +6,12 @@ import { mergeMacUpdateManifests, parseMacUpdateYml } from './merge-mac-update-y
 const require = createRequire(import.meta.url);
 const {
   compareSemver,
+  formatUpdaterNetworkError,
   isPrereleaseVersion,
+  normalizeUpdateProxyUrl,
+  parseContentRangeTotal,
   pickPlatformAsset,
+  resolveEffectiveProxyConfig,
   selectLatestRelease,
 } = require('../dist/update-utils.js');
 
@@ -108,4 +112,110 @@ test('mergeMacUpdateManifests combines arm64 and x64 latest-mac.yml without dupl
     ],
   );
   assert.equal(parsed.path, 'trip-monitoring-client-2.0.1-mac-arm64.zip');
+});
+
+test('normalizeUpdateProxyUrl validates schemes, defaults http, and rejects credentials', () => {
+  assert.deepEqual(normalizeUpdateProxyUrl(''), { valid: true, normalized: '', proxyRules: '' });
+  assert.deepEqual(normalizeUpdateProxyUrl('   '), { valid: true, normalized: '', proxyRules: '' });
+  assert.deepEqual(normalizeUpdateProxyUrl('http://127.0.0.1:7890/'), {
+    valid: true,
+    normalized: 'http://127.0.0.1:7890',
+    proxyRules: 'http://127.0.0.1:7890',
+  });
+  assert.deepEqual(normalizeUpdateProxyUrl('127.0.0.1:7890'), {
+    valid: true,
+    normalized: 'http://127.0.0.1:7890',
+    proxyRules: 'http://127.0.0.1:7890',
+  });
+  assert.deepEqual(normalizeUpdateProxyUrl('socks5://127.0.0.1:7891'), {
+    valid: true,
+    normalized: 'socks5://127.0.0.1:7891',
+    proxyRules: 'socks5://127.0.0.1:7891',
+  });
+  assert.deepEqual(normalizeUpdateProxyUrl('socks://127.0.0.1:7891'), {
+    valid: true,
+    normalized: 'socks5://127.0.0.1:7891',
+    proxyRules: 'socks5://127.0.0.1:7891',
+  });
+
+  const ftpRes = normalizeUpdateProxyUrl('ftp://127.0.0.1:21');
+  assert.equal(ftpRes.valid, false);
+  assert.ok(ftpRes.error);
+
+  const authRes = normalizeUpdateProxyUrl('http://user:pass@127.0.0.1:7890');
+  assert.equal(authRes.valid, false);
+  assert.match(authRes.error || '', /认证信息/);
+
+  const badRes = normalizeUpdateProxyUrl('not a valid url :::');
+  assert.equal(badRes.valid, false);
+  assert.ok(badRes.error);
+});
+
+test('resolveEffectiveProxyConfig prioritizes custom proxy over env vars and falls back to system', () => {
+  const customWins = resolveEffectiveProxyConfig('socks5://127.0.0.1:1080', {
+    HTTPS_PROXY: 'http://127.0.0.1:7890',
+  });
+  assert.deepEqual(customWins, {
+    mode: 'fixed_servers',
+    proxyRules: 'socks5://127.0.0.1:1080',
+    proxyBypassRules: '<local>',
+    source: 'custom',
+    displayUrl: 'socks5://127.0.0.1:1080',
+  });
+
+  const envOrder = resolveEffectiveProxyConfig('', {
+    HTTP_PROXY: 'http://127.0.0.1:8080',
+    ALL_PROXY: 'socks5://127.0.0.1:1080',
+    HTTPS_PROXY: 'http://127.0.0.1:7890',
+  });
+  assert.equal(envOrder.source, 'env');
+  assert.equal(envOrder.proxyRules, 'http://127.0.0.1:7890');
+
+  const allProxyFallback = resolveEffectiveProxyConfig('', {
+    HTTP_PROXY: 'http://127.0.0.1:8080',
+    ALL_PROXY: 'socks5://127.0.0.1:1080',
+  });
+  assert.equal(allProxyFallback.source, 'env');
+  assert.equal(allProxyFallback.proxyRules, 'socks5://127.0.0.1:1080');
+
+  const invalidEnv = resolveEffectiveProxyConfig('', {
+    HTTPS_PROXY: 'ftp://127.0.0.1:21',
+  });
+  assert.deepEqual(invalidEnv, { mode: 'system', source: 'system', displayUrl: '' });
+
+  const systemDefault = resolveEffectiveProxyConfig('', {});
+  assert.deepEqual(systemDefault, { mode: 'system', source: 'system', displayUrl: '' });
+});
+
+test('parseContentRangeTotal parses Content-Range headers safely', () => {
+  assert.equal(parseContentRangeTotal('bytes 100-999/1000'), 1000);
+  assert.equal(parseContentRangeTotal('BYTES 0-499/500'), 500);
+  assert.equal(parseContentRangeTotal('bytes 0-499/*'), null);
+  assert.equal(parseContentRangeTotal('invalid'), null);
+  assert.equal(parseContentRangeTotal(null), null);
+});
+
+test('formatUpdaterNetworkError translates Chromium net errors, Node causes, and AbortError', () => {
+  assert.match(
+    formatUpdaterNetworkError(new Error('net::ERR_PROXY_CONNECTION_FAILED')),
+    /代理连接失败.*ERR_PROXY_CONNECTION_FAILED/,
+  );
+  assert.match(
+    formatUpdaterNetworkError(new Error('net::ERR_CONNECTION_TIMED_OUT')),
+    /连接 GitHub 超时.*ERR_CONNECTION_TIMED_OUT/,
+  );
+  assert.match(
+    formatUpdaterNetworkError(new Error('net::ERR_CONNECTION_RESET')),
+    /网络连接中断.*ERR_CONNECTION_RESET/,
+  );
+
+  const abortErr = new Error('The operation was aborted');
+  abortErr.name = 'AbortError';
+  assert.match(formatUpdaterNetworkError(abortErr), /连接 GitHub 超时/);
+
+  const nodeFetchErr = new TypeError('fetch failed');
+  nodeFetchErr.cause = Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:7890'), {
+    code: 'ECONNREFUSED',
+  });
+  assert.match(formatUpdaterNetworkError(nodeFetchErr), /连接被拒绝.*ECONNREFUSED/);
 });

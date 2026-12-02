@@ -216,13 +216,19 @@ jobs:
             apps/desktop/release/*.deb
             apps/desktop/release/latest.yml
             apps/desktop/release/latest-linux.yml
+            apps/desktop/release/beta.yml
+            apps/desktop/release/beta-linux.yml
+            apps/desktop/release/alpha.yml
+            apps/desktop/release/alpha-linux.yml
+            apps/desktop/release/rc.yml
+            apps/desktop/release/rc-linux.yml
 
       - name: Stage macOS update metadata artifact
         if: startsWith(matrix.target_platform, 'darwin-')
         uses: actions/upload-artifact@v4
         with:
           name: update-meta-${{ matrix.target_platform }}
-          path: apps/desktop/release/latest-mac.yml
+          path: apps/desktop/release/*-mac.yml
           if-no-files-found: warn
 
   merge-mac-update-meta:
@@ -244,25 +250,29 @@ jobs:
           path: mac-update-meta
           merge-multiple: false
 
-      - name: Merge & upload latest-mac.yml
+      - name: Merge & upload macOS update manifests
         id: merge
         run: |
           shopt -s nullglob
-          files=(mac-update-meta/*/latest-mac.yml)
-          if [ ${#files[@]} -eq 0 ]; then
-            echo "No latest-mac.yml artifacts found; skipping."
+          all_files=(mac-update-meta/*/*-mac.yml)
+          if [ ${#all_files[@]} -eq 0 ]; then
+            echo "No *-mac.yml artifacts found; skipping."
             echo "has_file=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          node apps/desktop/scripts/merge-mac-update-yml.mjs merged/latest-mac.yml "${files[@]}"
+          mapfile -t basenames < <(printf '%s\n' "${all_files[@]}" | xargs -n1 basename | sort -u)
+          for base in "${basenames[@]}"; do
+            group=(mac-update-meta/*/"$base")
+            node apps/desktop/scripts/merge-mac-update-yml.mjs "merged/$base" "${group[@]}"
+          done
           echo "has_file=true" >> "$GITHUB_OUTPUT"
 
-      - name: Upload merged latest-mac.yml to Release
+      - name: Upload merged macOS update manifests to Release
         if: steps.merge.outputs.has_file == 'true'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ needs.prepare-release.outputs.tag }}
-          files: merged/latest-mac.yml
+          files: merged/*-mac.yml
 
   build-vercel:
     name: Build & Deploy Vercel Web Bundle

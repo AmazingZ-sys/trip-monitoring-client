@@ -23,6 +23,7 @@ export interface UpdateProgress {
 export interface UpdatePreferences {
   autoCheckUpdates: boolean;
   allowPrerelease: boolean;
+  proxyUrl: string;
 }
 
 export interface AppUpdateState {
@@ -33,6 +34,7 @@ export interface AppUpdateState {
   installMode: UpdateInstallMode;
   autoCheckUpdates: boolean;
   allowPrerelease: boolean;
+  proxyUrl: string;
   latestVersion: string | null;
   releaseName: string | null;
   releaseNotes: string | null;
