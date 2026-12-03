@@ -6,14 +6,17 @@
 [![CI](https://github.com/AmazingZ-sys/trip-monitoring-client/actions/workflows/ci.yml/badge.svg)](https://github.com/AmazingZ-sys/trip-monitoring-client/actions/workflows/ci.yml)
 [![Release Pipeline](https://github.com/AmazingZ-sys/trip-monitoring-client/actions/workflows/release.yml/badge.svg)](https://github.com/AmazingZ-sys/trip-monitoring-client/actions/workflows/release.yml)
 
-A cross-platform **travel & trip fare monitoring Monorepo** built for personal vacations, holiday trips, and regular commutes. It ships as an **Electron desktop app (Windows / macOS / Linux, ready out of the box with an embedded local engine)**, a **Web SPA / PWA deployable on Vercel**, a **self-hosted Docker backend**, and a shared architecture ready for **mobile packaging**.
+A travel fare monitor for comparing **one-way flights and China Railway 12306 trains** by departure date. Run it as an **Electron desktop app** on Windows, macOS, or Linux, or use the **Web app** with a self-hosted Docker backend. [Open the online version](https://trip.amazingzsys.site/)
 
-> **Route Scope**: Both the core architecture and the `ticket-monitoring` scraper bridge are designed for **general travel fare monitoring across destinations**. Out of the box, the default pre-configured example route is **Kunming (`KMG`) → Beijing (`PEK` / `PKX` · `BJP`)**, and you can extend the provider/station configuration for any domestic or international travel routes.
+The default route is **Kunming → Beijing**. You can choose a different city pair in the Web app or desktop client and configure airport and railway station codes as needed.
+
+If the online app cannot reach a backend, open **Configure Server Address (配置服务器地址)** and enter your self-hosted backend URL.
 
 ---
 
 ## Table of Contents
 
+- [Quick Example](#quick-example)
 - [Key Features](#key-features)
 - [Architecture](#architecture)
 - [Release Downloads & Installation](#release-downloads--installation)
@@ -24,23 +27,39 @@ A cross-platform **travel & trip fare monitoring Monorepo** built for personal v
 
 ---
 
+## Quick Example
+
+Use the default **Kunming → Beijing** route to compare flight and train fares for the next seven days in the Web app or desktop client.
+
+1. The dashboard shows the current route. To compare a different city pair, open **Switch Route (切换航线)**, choose a preset or search for cities, and save.
+2. In **Add Watch Dates (添加监控日期)**, choose **Next 7 Days (未来 7 天)** and add the selected dates. Use **This Weekend (本周末)** for a shorter trip.
+3. Click **Check Now (立即查询)** and compare the flight order total with the 12306 fare on each date card. Both are one-way prices per person in CNY. Flight comparisons label tax-inclusive, estimated-tax, and base fares, so check the label before comparing amounts. Rail fares show an expected sale date for departures outside the presale window.
+4. To repeat the comparison each morning, open **Notification Settings (推送设置)** and set a Beijing-time schedule. Read reports in **Notification History (推送记录)** or enable a channel to receive them directly.
+
+![Web dashboard showing Kunming to Beijing flight totals, 12306 sleeper fares, and watched departure dates](docs/screenshots/web-dashboard.png)
+
+*The hosted Web app in Chrome connected to a local demo backend. All fares shown are sample data.*
+
+---
+
 ## Key Features
 
+- **Custom routes and date windows**. Choose a preset, search cities by name or IATA code, or enter custom airport and optional 12306 station codes. Track a single date, a range, or several nonconsecutive dates, up to 60 active dates per backend.
 - **Tax-Inclusive Flight Comparison + Multi-Channel OTA Scraping**:
   - Supports commercial/aggregator flight APIs including **API.SH** (Trip.com), **SerpApi** (Google Flights), and **Daoyou API** (Air China breakdown);
   - Integrates the [**dengmeiluan/ticket-monitoring**](https://github.com/dengmeiluan/ticket-monitoring) bridge architecture (Ctrip, Fliggy, Tongcheng, Tuniu, etc.). Domestic base fares without taxes are kept separate as **Reference Fares** by default so they never distort tax-inclusive comparisons, with an optional **Estimated Tax Mode** (configurable airport + fuel fees).
 - **12306 Rail & High-Speed Train Querying**:
   - Connects directly to China Railway **12306 public fare endpoints** out of the box—no API key or login required;
   - Enforces the **15-day presale window** (displaying expected ticket release dates), filters departed trains on the travel day, prioritizes available **EMU Sleepers (动卧)** before falling back to the cheapest available EMU seat (`G`/`D`/`C`), and supports Juhe Data as an automatic fallback source.
-- **Zero-Server Desktop Mode (Privacy-First)**:
-  - Electron desktop builds default to **Local Standalone Mode**, launching an embedded Python 3.12 runtime and local scraper bridge so all SQLite data, API keys, and OTA cookies remain strictly on your device—zero load on external servers;
+- **Standalone Desktop Mode**:
+  - Electron desktop builds default to **Local Standalone Mode**. The embedded Python 3.12 runtime and scraper bridge run on your device, store the database and configuration locally, and connect to the fare sources you enable.
   - Optionally switchable to **Remote Server Mode** to connect to your 24/7 Docker instance;
-  - **Built-in Version Management & GitHub Releases Auto-Update**: Checks GitHub Releases (stable or optional Beta pre-releases) automatically or on demand; supports in-app download + restart-to-install on Windows / Linux AppImage and architecture-matched DMG/installer download on macOS (Apple Silicon & Intel).
+  - The built-in updater checks GitHub Releases automatically or on demand, supports Beta releases, and follows the system proxy or a custom proxy. Installer downloads support retries and resume. Windows installers and Linux AppImages support restarting to install updates in-app. On macOS, the updater opens the installer for your architecture.
 - **Optional Authentication with Custom Credentials**:
   - Auth is **disabled by default (`AUTH_ENABLED=false`)** for instant local access;
   - Enable login protection anytime via environment variables or the in-app **Security & Login Settings** dialog with custom username and password (`scrypt` salted hash + HMAC-SHA256 Bearer tokens).
 - **Scheduled Daily Reports & 5-Channel Notifications**:
-  - Automated daily checks (UTC+8), catch-up runs on restart, automatic retries (`5 min` / `20 min`) with stale-price fallback;
+  - Set the daily check time in Beijing time (`08:00` by default), pause daily checks, or send a report after a manual check. Failed lookups retry after 5 and 20 minutes and can display the last available quote.
   - Failover delivery across **Feishu, Bark, Generic Webhook, DingTalk (Enterprise App / Custom Bot), and Telegram**.
 
 ---
@@ -137,16 +156,13 @@ Download pre-built artifacts from the **[GitHub Releases](https://github.com/Ama
 
 ### 4. Multi-Arch Docker Images (`linux/amd64` + `linux/arm64`)
 
-Every Release automatically publishes multi-architecture images to GitHub Container Registry (GHCR):
+The release workflow publishes multi-architecture images to GitHub Container Registry (GHCR) with a version tag. Stable releases also get `latest`, and prereleases get `beta`.
 
 ```sh
-# Primary backend (12306 rail, commercial flight APIs, daily reports & REST API)
-docker pull ghcr.io/amazingz-sys/trip-monitoring-server:latest
-# For pre-releases / beta tags:
-docker pull ghcr.io/amazingz-sys/trip-monitoring-server:0.1.0-beta.4
-
-# Optional: ticket-monitoring OTA scraper bridge Sidecar
-docker pull ghcr.io/amazingz-sys/trip-monitoring-scraper:0.1.0-beta.4
+# Backend
+docker pull ghcr.io/amazingz-sys/trip-monitoring-server:beta
+# Optional ticket-monitoring OTA scraper bridge
+docker pull ghcr.io/amazingz-sys/trip-monitoring-scraper:beta
 ```
 
 ### 5. Vercel Web Bundle
@@ -157,18 +173,15 @@ Each Release also includes `trip-monitoring-web-vercel-<version>.tar.gz` (contai
 
 ## User Guide
 
-1. **Choose Connection Mode**:
-   - **Desktop App**: Starts in **Local Standalone Mode** by default with no login prompt. Open **Local Engine → Remote Server Mode** in the top bar anytime to point it at your Docker backend.
-   - **Web / Vercel**: Connect to the pre-configured backend or click **Connect** in the header to enter your own server URL.
-2. **Add Travel Dates**:
-   - Use the **Add Watch Date** panel (single date picker or bulk paste up to **60 active dates**).
-3. **Configure Data Sources**:
-   - **Rail (12306)**: Ready immediately without any API key—click **Check Now** to fetch live train availability and fares; optionally add a Juhe API key as fallback.
-   - **Flights**: Add at least one API key (API.SH / SerpApi / Daoyou) and/or configure the `ticket-monitoring` bridge URL. Toggle **Estimate Tax** if you want bare domestic OTA fares combined with configured airport + fuel fees.
-4. **Configure Push Channels (Optional)**:
-   - Open **Notification Settings** to enable and prioritize Feishu, Bark, Webhook, DingTalk, or Telegram, and verify delivery with **Test Channel**.
-5. **Enable Optional Login (Recommended for Public Exposure)**:
-   - Click **Security** in the top bar to toggle login protection on/off and set a custom username and password (at least 6 characters).
+- **Connections.** The desktop app starts its local engine by default. Open **Local Engine (本机引擎)** and choose Remote Server Mode to use your own backend. In the Web app, open **Connect (连接)** to enter another backend URL.
+- **Routes.** Choose a preset such as **Shanghai → Beijing (上海 → 北京)** or enter custom airport and 12306 station codes under Advanced. Each backend tracks one route at a time. Switching routes keeps the watched dates and clears the previous route's quotes.
+- **Dates.** Pick one date, a continuous range, or several individual dates. You can also paste `YYYY-MM-DD` dates separated by spaces, commas, or newlines.
+- **Data sources.** 12306 works without an API key. Add a Juhe key if you need a fallback. For live flight prices, configure an API.SH, SerpApi, or Daoyou key, or connect the `ticket-monitoring` bridge under **Data Sources (数据源设置)**. To include estimated taxes in a domestic OTA fare, enable **Estimate Tax (开启估算含税)** and enter the airport and fuel fees.
+- **Notifications.** In **Notification Settings (推送设置)**, enable and order Feishu, Bark, generic Webhook, DingTalk, or Telegram. Use **Test Saved Configuration (测试已保存配置)** to check delivery. You can also enable notifications for manual checks. [Notification channel setup](docs/PROVIDER_NOTIFY.md)
+- **Desktop updates.** Click the version in the header to check for updates, opt into Beta releases, or set a proxy for downloading installers.
+- **Login.** Open **Security (安全)** to enable account and password login for your backend. The password must be at least six characters long.
+
+![Web route settings showing route presets, city search, and advanced airport and 12306 station code settings](docs/screenshots/web-route-settings.png)
 
 ---
 
@@ -178,12 +191,16 @@ Each Release also includes `trip-monitoring-web-vercel-<version>.tar.gz` (contai
 
 ```sh
 cp .env.example .env
-# Lightweight mode (backend only, read-only root filesystem)
 docker compose up -d --build
+```
 
-# Full mode (backend + ticket-scraper Sidecar)
+For OTA scraping, set `TICKET_MONITOR_URL=http://ticket-scraper:8766` in `.env` and start the backend with the scraper profile.
+
+```sh
 docker compose --profile scraper up -d --build
 ```
+
+The server listens on `http://127.0.0.1:8787` by default. The React Web app and desktop client include the route editor, calendar presets, and schedule editor shown above.
 
 ### Vercel Deployment
 
@@ -191,28 +208,41 @@ docker compose --profile scraper up -d --build
 2. Choose how the frontend reaches your backend:
    - **Serverless Proxy (Recommended when backend is HTTP-only)**: Set `BACKEND_ORIGIN=http://your-server-ip:8787` in Vercel Environment Variables; requests to `/api/*` are proxied server-side with zero CORS or Mixed-Content issues.
    - **Direct HTTPS**: Set `VITE_API_BASE_URL=https://api.your-domain.com` and add your Vercel URL to `CORS_ORIGINS` on the backend.
-3. **Automated Releases**: Pushing a `v*` tag or publishing a GitHub Release runs [.github/workflows/release.yml](.github/workflows/release.yml) to build GHCR Docker images, Electron installers (Win/macOS/Linux), and the Vercel bundle (plus automatic Vercel deployment when `VERCEL_TOKEN`, `VERCEL_ORG_ID`, and `VERCEL_PROJECT_ID` repository secrets are configured).
+3. **Automated releases.** Pushing a `v*` tag or publishing a GitHub Release builds the GHCR Docker images, Electron installers, and the Vercel bundle. With `VERCEL_TOKEN`, `VERCEL_ORG_ID`, and `VERCEL_PROJECT_ID` configured as repository secrets, stable releases deploy to Vercel Production and prereleases deploy to Preview. [Release workflow](.github/workflows/release.yml)
 
 ---
 
 ## Local Development & Testing
 
-```sh
-# 1. Install workspace dependencies
-pnpm install
+Run the following commands from the repository root with Node.js 20+, pnpm 9+, and Python 3.12.
 
-# 2. Run Python backend & scraper bridge unit tests (Python 3.12)
+```sh
+pnpm install
 python3.12 -m venv .venv
 .venv/bin/pip install -r apps/server/requirements.txt
+pnpm build:shared
+
 pnpm test:server
 PYTHONPATH=services/ticket-scraper .venv/bin/python -m unittest discover -s services/ticket-scraper -v
+```
 
-# 3. Start Web dev server
-pnpm build:shared
+Start the backend with sample prices and a separate demo database.
+
+```sh
+DEMO_MODE=true PYTHONPATH=apps/server .venv/bin/python -m farewatch
+```
+
+In another terminal, start Vite and open `http://localhost:5173`. Vite proxies API requests to `http://127.0.0.1:8787`.
+
+```sh
 pnpm dev:web
+```
 
-# 4. Start Electron in dev mode (in a second terminal)
-VITE_DEV_SERVER_URL=http://localhost:5173 pnpm --filter @farewatch/desktop dev
+To open the same Vite frontend in Electron, run these commands while Vite is running.
+
+```sh
+pnpm --filter @farewatch/desktop build
+VITE_DEV_SERVER_URL=http://localhost:5173 pnpm dev:desktop
 ```
 
 Additional documentation:

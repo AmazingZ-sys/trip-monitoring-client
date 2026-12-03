@@ -6,14 +6,15 @@
 [![CI](https://github.com/AmazingZ-sys/trip-monitoring-client/actions/workflows/ci.yml/badge.svg)](https://github.com/AmazingZ-sys/trip-monitoring-client/actions/workflows/ci.yml)
 [![Release Pipeline](https://github.com/AmazingZ-sys/trip-monitoring-client/actions/workflows/release.yml/badge.svg)](https://github.com/AmazingZ-sys/trip-monitoring-client/actions/workflows/release.yml)
 
-面向**个人旅游与日常差旅出行**的跨平台票价监控系统（Monorepo）。同时支持 **Electron 桌面端（Windows / macOS / Linux 开箱即用）**、**Web 端（Vercel 一键部署 / PWA）**、**Docker 自托管后端**，并已为 **移动端安装包** 预留统一共享架构。
+按出发日期对比**单程机票和 12306 动车票价**，并定时查看日报。可在 Windows、macOS、Linux 上使用内置引擎的桌面端，也可通过 Web 端连接自托管 Docker 后端。[打开在线 Web 端](https://trip.amazingzsys.site/)
 
-> **路由说明**：系统架构与 `ticket-monitoring` 采集桥接均面向**任意城市/航线出行比价**设计；当前开箱默认预置的演示/监控线路为 **昆明 (`KMG`) → 北京 (`PEK` / `PKX` · `BJP`)**，你可以基于现有数据源与 `ticket-scraper` 接口按需扩展任意国内/国际旅游目的地航线与铁路站点。
+在线页面提示「无法连接后端服务」时，可点击 **配置服务器地址**，填入自托管后端的 API 地址。
 
 ---
 
 ## 目录
 
+- [快速示例](#快速示例)
 - [核心特性](#核心特性)
 - [项目架构](#项目架构)
 - [Release 安装包下载与安装指南](#release-安装包下载与安装指南)
@@ -24,23 +25,39 @@
 
 ---
 
+## 快速示例
+
+以默认的 **昆明 → 北京** 为例，在 Web 或桌面端比较接下来一周的票价。
+
+1. 看板顶部显示当前航线。要换城市，点 **切换航线**，选择热门航线或搜索城市后保存。
+2. 在 **添加监控日期** 中点 **未来 7 天**，再点 **添加所选 7 个日期**。只考虑周末时可以用 **本周末** 快捷项。
+3. 点 **立即查询**，在每张日期卡上对比 **机票订单总价** 和 **动车票价（12306）**。报价均为单人单程人民币。多平台机票列表会标明「含税」「估算含税」或「裸价」。12306 尚未开售时，卡片会显示预计起售日期。
+4. 点 **每日推送** 设置自动查询时间。日报可在 **推送记录** 展开查看，也可按需发送到配置好的通知渠道。
+
+![Web 看板显示昆明到北京的机票订单总价、12306 动卧报价和已监控的出发日期](docs/screenshots/web-dashboard.png)
+
+*线上 Web 前端连接本地演示后端后在 Chrome 中截取，图中价格为演示数据。*
+
+---
+
 ## 核心特性
 
+- **自定义航线和批量日期**。支持按城市名或机场三字码搜索、互换出发地和目的地，以及自定义机场和 12306 站点码。可单选、区间选择或多选出发日期，每个后端最多同时监控 60 个未过期日期。
 - **机票含税比价 + 多渠道 OTA 采集**：
   - 支持 **API.SH**（Trip.com）、**SerpApi**（Google Flights）、**道友 API**（国航含税明细）等商业/聚合数据源；
   - 集成开源项目 [**dengmeiluan/ticket-monitoring**](https://github.com/dengmeiluan/ticket-monitoring) 采集桥接架构（携程 / 飞猪 / 同程 / 途牛等），默认将国内裸票价作为「参考裸价」独立展示（避免误导比价），也可在后台按需开启「估算含税（裸价 + 可配置机建/燃油费）」。
 - **火车票（12306 + 聚合数据）实时查询**：
   - 默认直连 **铁路 12306 公开票价接口**，无需密钥、无需登录即可查询直达动车组（G/D/C 字头）余票与票价；
   - 自动遵循 **15 天预售期**（未开售时显示预计起售日期）、过滤当天已发车次、优先比价可购 **动卧**，无动卧时自动回退其他可购席别最低价；支持配置聚合数据作为异常兜底源。
-- **桌面端内置引擎，零服务器负担**：
-  - Electron 客户端支持 **本机独立模式（默认）**：内置嵌入式 Python 3.12 运行时与本地采集桥接，数据库与 Cookie 100% 保存在用户本机，不访问任何第三方或作者服务器；
+- **桌面端内置引擎**：
+  - Electron 客户端默认使用 **本机独立模式**。内置 Python 3.12 运行时与本地采集桥接，数据库与 Cookie 存在本机，查询时连接已启用的数据源。
   - 也支持一键切换为 **远程服务器模式**，连接自建 Docker 实现 24 小时云端定时盯盘；
-  - **内置版本管理与 GitHub Releases 自动更新**：启动时或手动检查仓库最新正式版 / Beta 版，Windows / Linux AppImage 支持应用内一键下载并重启覆盖更新，macOS（Apple Silicon & Intel）支持匹配架构安装包下载与一键打开安装。
+  - 点击顶部版本号可检查 GitHub Releases 更新、接收 Beta 版，并使用系统代理或自定义代理。安装包下载支持重试与断点续传。Windows 安装版和 Linux AppImage 支持应用内重启更新，macOS 可打开对应架构的安装包。
 - **可选登录与自定义账号密码**：
   - 默认 `AUTH_ENABLED=false` 免登录直用；
   - 公网或 Vercel 部署时，可在环境变量或后台「安全与登录设置」动态开启登录保护并自定义账号密码（`scrypt` 随机盐哈希存储 + HMAC-SHA256 Bearer Token 跨端鉴权）。
 - **定时调度与 5 渠道日报推送**：
-  - 每日北京时间定时汇总查询（默认 `08:00`）、服务启动错时补跑、失败 `5 分钟 / 20 分钟` 自动重试并保留历史报价；
+  - 每日按北京时间汇总查询，默认 `08:00`。支持修改时间、暂停定时查询、启动时补跑，以及手动查询后发送报告。失败时按 `5 分钟 / 20 分钟` 自动重试并保留历史报价。
   - 支持 **飞书、Bark、通用 Webhook、钉钉（企业应用 / 群机器人）、Telegram** 按优先级顺序故障转移推送。
 
 ---
@@ -137,16 +154,14 @@ trip-monitoring-client/
 
 ### 4. Docker 多架构镜像（`linux/amd64` + `linux/arm64`）
 
-每次发布 Release 会自动推送多架构镜像到 GitHub Container Registry（GHCR）：
+发布流程会将多架构镜像推送到 GitHub Container Registry（GHCR）。正式版附加 `latest` 标签，预发行版附加 `beta` 标签，也可指定完整版本号。
 
 ```sh
 # 主后端（含 12306 火车票、商业机票 API、定时日报与 Web API）
-docker pull ghcr.io/amazingz-sys/trip-monitoring-server:latest
-# 测试版请使用具体版本 tag 或 beta，例如：
-docker pull ghcr.io/amazingz-sys/trip-monitoring-server:0.1.0-beta.4
+docker pull ghcr.io/amazingz-sys/trip-monitoring-server:beta
 
-# 可选：ticket-monitoring OTA 采集桥接 Sidecar
-docker pull ghcr.io/amazingz-sys/trip-monitoring-scraper:0.1.0-beta.4
+# 可选的 ticket-monitoring OTA 采集桥接
+docker pull ghcr.io/amazingz-sys/trip-monitoring-scraper:beta
 ```
 
 ### 5. Vercel Web 部署包
@@ -157,28 +172,27 @@ Release 中附带 `trip-monitoring-web-vercel-<version>.tar.gz`（包含编译�
 
 ## 使用指南
 
-### 第一步：选择运行方式
-- **桌面端用户（最简单）**：打开客户端后默认处于 **「本机独立模式」**，应用会自动在后台启动内置 Python 引擎（免登录直接进入，数据与配置全部存在本地）。如果你在云服务器或 NAS 部署了 Docker 后端，可在顶部点 **「本机引擎」→「远程服务器模式」** 填入服务器地址切换。
-- **Web / Vercel 用户**：打开网页后可直接连接预设后端，或点右上角 **「连接」** 输入你的后端地址。
+### 连接后端
 
-### 第二步：添加出行日期
-- 在右侧 **「添加监控日期」** 选择单个出发日期，或展开 **「批量添加日期」** 粘贴多个 `YYYY-MM-DD` 日期（支持空格、换行或逗号分隔），最多支持同时监控 **60 个未过期日期**。
+- **桌面端**默认启动本机引擎。在云服务器或 NAS 部署后端后，可点 **本机引擎 → 远程服务器模式**，填入后端地址。
+- **Web 端**可使用部署时预设的后端，也可点右上角 **连接** 输入后端 API 地址。
 
-### 第三步：配置数据源（火车票开箱即用，机票按需选配）
-点击 **「数据源设置」**：
-- **火车票（默认已开启）**：默认直连 12306 公开接口，无需任何配置即可点击 **「立即查询」** 获取直达高铁/动卧余票及最低价；如需异常兜底，可填入 **聚合数据** API Key。
-- **机票（任选一种或多种）**：
-  1. **API 源**：填入 API.SH、SerpApi 或道友 API 密钥即可获得官方/聚合含税总价；
-  2. **OTA 采集源（`ticket-monitoring`）**：填写本地或 Sidecar 采集服务地址（桌面端本地模式已自动接入本地桥接端口）。默认将国内裸票价作为 **参考裸价** 展示；若你希望裸价直接参与总价排序，可勾选 **「开启估算含税」** 并设置当前机建/燃油标准（如 `50 + 20` 元）。
+### 切换航线与批量监控
 
-### 第四步：配置推送通知（可选）
-- 点击推送记录卡片右上角 **「推送设置」**，支持 **飞书、Bark、通用 Webhook、钉钉、Telegram**。
-- 可通过 **上移 / 下移** 调整推送优先级顺序，点击 **「测试已保存配置」** 即可验证通知是否送达。详细配置步骤见 [docs/PROVIDER_NOTIFY.md](docs/PROVIDER_NOTIFY.md)。
+- 在 **切换航线** 中可直接选 **上海 → 北京** 等热门航线。用 **高级** 可填写自定义城市、机场和 12306 站点码。每个后端监控一条航线，切换后保留监控日期并清除旧航线报价。
+- 在 **添加监控日期** 中，除了点选日历，还可以展开 **粘贴文本批量导入**，粘贴用空格、逗号或换行分隔的 `YYYY-MM-DD` 日期。
 
-### 第五步：开启可选登录保护（推荐公网部署时开启）
-- 点击顶部 **「安全（免登）」** 打开 **「安全与登录设置」**：
-  - 勾选 **「启用账号密码登录」**，填写自定义 **账号** 与 **密码（至少 6 位）** 并保存；
-  - 之后所有端访问该后端都需要通过自定义账号密码获取 Bearer Token 登录，修改密码或勾选「使其他设备令牌失效」可立即踢出旧设备。
+![Web 航线设置展示热门航线、城市搜索及自定义机场和 12306 站点码入口](docs/screenshots/web-route-settings.png)
+
+### 配置数据源
+
+- **火车票**默认直连 12306 公开接口，无需密钥。需要兜底时，可在 **数据源设置** 中填入聚合数据 API Key。[火车票数据源接入说明](docs/PROVIDER_RAIL.md)
+- **机票**可配置 API.SH、SerpApi 或道友 API，也可接入 `ticket-monitoring` OTA 采集服务。桌面端本机模式会自动接入内置桥接。OTA 国内裸票价默认作为参考显示，启用 **开启估算含税** 后可按填写的机建和燃油费估算总价。[机票数据源接入说明](docs/PROVIDER_FLIGHT.md)
+
+### 配置通知与登录
+
+- 在 **推送设置** 中可暂停定时查询、开启手动查询后推送，并配置飞书、Bark、通用 Webhook、钉钉或 Telegram。用 **上移 / 下移** 调整渠道优先级，再用 **测试已保存配置** 验证送达。[推送渠道配置说明](docs/PROVIDER_NOTIFY.md)
+- 对外部署时可在 **安全（免登）** 中启用账号密码登录。设置账号和至少 6 位的密码后，连接该后端的各端都需要登录。修改密码或使其他设备令牌失效可注销旧会话。
 
 ---
 
@@ -188,10 +202,12 @@ Release 中附带 `trip-monitoring-web-vercel-<version>.tar.gz`（包含编译�
 
 ```sh
 cp .env.example .env
-# 1. 轻量模式（仅主后端，含 12306 与机票 API，容器根文件系统只读）
 docker compose up -d --build
+```
 
-# 2. 完整采集模式（额外启动 ticket-scraper Sidecar 容器）
+后端默认监听 `http://127.0.0.1:8787`。需要 OTA 采集时，在 `.env` 中设置 `TICKET_MONITOR_URL=http://ticket-scraper:8766`，再启用采集容器。
+
+```sh
 docker compose --profile scraper up -d --build
 ```
 
@@ -206,29 +222,42 @@ docker compose --profile scraper up -d --build
 1. 在 Vercel 导入仓库，将 **Root Directory** 设为 `apps/web`。
 2. 选择后端连接方式：
    - **代理模式（推荐，无需后端域名和 HTTPS 证书）**：在 Vercel 项目 `Settings → Environment Variables` 添加 `BACKEND_ORIGIN=http://你的服务器IP:8787`，前端同源请求 `/api/*` 自动代理转发；
-   - **直连模式**：在 GitHub Actions Variables 添加 `VITE_API_BASE_URL=https://api.你的域名.com`，并在后端 `.env` 配置 `CORS_ORIGINS`。
-3. **自动触发发布**：仓库 [.github/workflows/release.yml](.github/workflows/release.yml) 会在推送 `v*` 标签或发布 GitHub Release 时自动构建 Docker GHCR 镜像、三平台 Electron 安装包与 Vercel 产物。若在仓库 Secrets 中配置了 `VERCEL_TOKEN`、`VERCEL_ORG_ID`、`VERCEL_PROJECT_ID`，Release 时还会自动触发 Vercel 部署。
+   - **直连模式**：在 Web 构建环境设置 `VITE_API_BASE_URL=https://api.你的域名.com`，并在后端 `.env` 的 `CORS_ORIGINS` 中放行 Web 地址。用 GitHub Actions 构建时，可将 `VITE_API_BASE_URL` 设为仓库变量。
+3. 推送 `v*` 标签或发布 GitHub Release 会自动构建 Docker 镜像、三平台 Electron 安装包和 Vercel 部署包。配置仓库 Secrets 中的 `VERCEL_TOKEN`、`VERCEL_ORG_ID`、`VERCEL_PROJECT_ID` 后，正式版自动部署到 Vercel Production，预发行版部署到 Preview。[发布工作流](.github/workflows/release.yml)
 
 ---
 
 ## 本地开发与测试
 
-```sh
-# 1. 安装前端与桌面端依赖
-pnpm install
+在仓库根目录运行以下命令，需要 Node.js 20+、pnpm 9+ 和 Python 3.12。
 
-# 2. 运行 Python 后端与爬虫桥接测试（需要 Python 3.12）
+```sh
+pnpm install
 python3.12 -m venv .venv
 .venv/bin/pip install -r apps/server/requirements.txt
+pnpm build:shared
+
 pnpm test:server
 PYTHONPATH=services/ticket-scraper .venv/bin/python -m unittest discover -s services/ticket-scraper -v
+```
 
-# 3. 启动 Web 开发与联调
-pnpm build:shared
+启动演示后端。演示模式使用独立的数据库和示例报价。
+
+```sh
+DEMO_MODE=true PYTHONPATH=apps/server .venv/bin/python -m farewatch
+```
+
+另开终端启动 Web，打开 `http://localhost:5173`。Vite 会将 API 请求代理到 `http://127.0.0.1:8787`。
+
+```sh
 pnpm dev:web
+```
 
-# 4. 启动 Electron 桌面端开发（新终端）
-VITE_DEV_SERVER_URL=http://localhost:5173 pnpm --filter @farewatch/desktop dev
+Vite 运行时，可在新终端构建并启动 Electron 开发版。
+
+```sh
+pnpm --filter @farewatch/desktop build
+VITE_DEV_SERVER_URL=http://localhost:5173 pnpm dev:desktop
 ```
 
 更多参考文档：
